@@ -1,0 +1,1331 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>專標案可視化儀表板｜高一企・高二企（已得標執行中）</title>
+  <!-- 載入 Tailwind CSS 與 SheetJS (Excel 讀取/匯出) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Inter', 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    /* 橫式時間軸底線與進度條 */
+    .timeline-line {
+      position: absolute;
+      top: 22px;
+      height: 4px;
+      background: #e2e8f0;
+      z-index: 0;
+      border-radius: 9999px;
+    }
+    .timeline-progress {
+      position: absolute;
+      top: 22px;
+      height: 4px;
+      background: linear-gradient(90deg, #0284c7, #10b981);
+      z-index: 1;
+      border-radius: 9999px;
+      transition: width 0.35s ease;
+    }
+    .node-btn:focus { outline: none; }
+    .fade-in {
+      animation: fadeIn 0.22s ease-in-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-sky-500 flex items-center justify-center font-bold text-lg shadow shrink-0">
+          標
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold leading-tight">專標案可視化儀表板｜高一企・高二企</h1>
+          <p class="text-xs text-slate-400">已得標（執行中）檢核追蹤系統</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap justify-start sm:justify-end">
+        <button onclick="downloadTemplate()" class="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs sm:text-sm font-medium transition cursor-pointer">
+          下載 Excel 範本
+        </button>
+        <button onclick="openImportModeModal()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs sm:text-sm font-medium cursor-pointer transition">
+          匯入 Excel
+        </button>
+        <input type="file" id="excelInput" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleExcelImport(event)" />
+        <button onclick="openAddModal()" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs sm:text-sm font-medium transition cursor-pointer">
+          ＋ 自建專標案
+        </button>
+        <button onclick="openClearModal()" class="px-3 py-2 rounded-xl border border-rose-400/70 text-rose-200 hover:bg-rose-600/20 hover:text-white text-xs sm:text-sm font-medium transition cursor-pointer">
+          一鍵清除
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex-1">
+
+    <!-- 部門切換分頁與統計卡片 -->
+    <section class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div class="inline-flex bg-white p-1.5 rounded-xl shadow-sm border border-slate-200 self-start">
+        <button id="tab-高一企" onclick="switchDept('高一企')" class="px-6 py-2 rounded-lg text-sm font-semibold transition cursor-pointer">
+          高一企
+        </button>
+        <button id="tab-高二企" onclick="switchDept('高二企')" class="px-6 py-2 rounded-lg text-sm font-semibold transition cursor-pointer">
+          高二企
+        </button>
+      </div>
+
+      <div id="deptStats" class="grid grid-cols-3 gap-3 sm:gap-4 w-full md:w-auto"></div>
+    </section>
+
+    <!-- 專案下拉選單與整體進度條 -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div class="flex-1 min-w-0">
+          <label for="projectSelect" class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+            選擇專標案（<span id="currentDeptLabel">高一企</span>）
+          </label>
+          <div class="flex gap-2">
+            <select id="projectSelect" onchange="selectProject(this.value)" class="flex-1 min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:ring-2 focus:ring-sky-500 focus:border-sky-500">
+            </select>
+            <button onclick="openDeleteModal()" title="刪除此專標案" class="px-3.5 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-sm font-medium transition shrink-0 cursor-pointer">
+              刪除
+            </button>
+          </div>
+        </div>
+
+        <div id="projectSummaryArea" class="flex-1 lg:max-w-md w-full"></div>
+      </div>
+    </section>
+
+    <!-- 橫式直線時間軸 -->
+    <section id="timelineSection" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 hidden">
+      <div class="flex items-center justify-between mb-5 flex-wrap gap-2">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">
+            已得標（執行中）
+          </span>
+          <h2 class="text-base font-bold text-slate-800">專案檢核時間軸</h2>
+        </div>
+        <div class="flex items-center gap-3 flex-wrap text-xs text-slate-500">
+          <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></i>已完成</span>
+          <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></i>未完成／待補件</span>
+          <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-sky-500 inline-block"></i>進行中</span>
+          <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-full bg-slate-300 inline-block"></i>未開始</span>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto pb-2">
+        <div id="timelineContainer" class="relative min-w-[660px] pt-1 pb-2"></div>
+      </div>
+    </section>
+
+    <!-- 當前節點檢核表單明細區 -->
+    <section id="stageDetailSection" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 hidden fade-in">
+    </section>
+
+    <!-- 無專案空狀態 -->
+    <section id="emptyState" class="bg-white rounded-2xl shadow-sm border border-dashed border-slate-300 p-12 text-center hidden">
+      <p class="text-slate-600 font-medium mb-2">目前「<span id="emptyDeptName"></span>」尚無專標案資料</p>
+      <p class="text-sm text-slate-400 mb-5">請點擊右上角「匯入 Excel」或「自建專標案」新增資料</p>
+      <button onclick="openAddModal()" class="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium transition cursor-pointer">
+        ＋ 新增第一筆專標案
+      </button>
+    </section>
+
+  </main>
+
+  <!-- 匯入 Excel 模式選擇 Modal -->
+  <div id="importModeModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-slate-800">選擇 Excel 匯入模式</h3>
+        <button onclick="closeImportModeModal()" class="text-slate-400 hover:text-slate-600 text-2xl leading-none cursor-pointer">&times;</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-4">檔案格式：A 欄為企客科（高一企／高二企），B 欄為專標案名稱（支援 .xlsx / .xls / .csv）。</p>
+      <div class="space-y-3">
+        <button onclick="chooseImportMode('overwrite')" class="w-full text-left p-4 rounded-xl border-2 border-amber-200 hover:border-amber-500 bg-amber-50/40 hover:bg-amber-50 transition cursor-pointer">
+          <div class="font-bold text-sm text-amber-800">覆蓋完整資料</div>
+          <div class="text-xs text-slate-600 mt-1">清空現有所有專案資料，完全以此次匯入的 Excel 內容取代。</div>
+        </button>
+        <button onclick="chooseImportMode('append')" class="w-full text-left p-4 rounded-xl border-2 border-emerald-200 hover:border-emerald-500 bg-emerald-50/40 hover:bg-emerald-50 transition cursor-pointer">
+          <div class="font-bold text-sm text-emerald-800">新增案源</div>
+          <div class="text-xs text-slate-600 mt-1">保留現有專案資料，將 Excel 中的新專案附加進去。</div>
+        </button>
+      </div>
+      <div class="flex justify-end mt-5">
+        <button onclick="closeImportModeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 一鍵清除（管理員密碼驗證） Modal -->
+  <div id="clearModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-bold text-rose-700">一鍵清除所有資料</h3>
+        <button onclick="closeClearModal()" class="text-slate-400 hover:text-slate-600 text-2xl leading-none cursor-pointer">&times;</button>
+      </div>
+      <div id="clearStep1">
+        <p class="text-sm text-slate-600 mb-4">此操作將清空所有「高一企」與「高二企」的專標案資料，請輸入管理員密碼以繼續：</p>
+        <input type="password" id="adminPasswordInput" placeholder="請輸入管理員密碼" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-rose-500 mb-2" onkeydown="if(event.key==='Enter') verifyClearPassword()" />
+        <p id="clearErrorMsg" class="text-xs text-rose-600 font-medium hidden mb-2"></p>
+        <div class="flex justify-end gap-2 mt-4">
+          <button onclick="closeClearModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">取消</button>
+          <button onclick="verifyClearPassword()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium cursor-pointer">驗證密碼</button>
+        </div>
+      </div>
+      <div id="clearStep2" class="hidden">
+        <p class="text-sm text-rose-700 font-semibold bg-rose-50 border border-rose-200 rounded-xl p-3 mb-5">
+          密碼驗證正確！確定要永久清除全部專標案資料嗎？此動作無法復原。
+        </p>
+        <div class="flex justify-end gap-2">
+          <button onclick="closeClearModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">取消</button>
+          <button onclick="executeClearAll()" class="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-sm font-semibold cursor-pointer">確認全部清除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增專標案 Modal -->
+  <div id="addModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-slate-800">自建專標案</h3>
+        <button onclick="closeAddModal()" class="text-slate-400 hover:text-slate-600 text-2xl leading-none cursor-pointer">&times;</button>
+      </div>
+      <div class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">企客科（A 欄）</label>
+          <select id="newDept" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500">
+            <option value="高一企">高一企</option>
+            <option value="高二企">高二企</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">專標案名稱（B 欄）</label>
+          <input type="text" id="newName" placeholder="例：115年度智慧路燈維運標案" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 mt-6">
+        <button onclick="closeAddModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">取消</button>
+        <button onclick="submitNewProject()" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium cursor-pointer">建立專案</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 刪除單一專案確認 Modal -->
+  <div id="deleteModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 fade-in">
+      <h3 class="text-lg font-bold text-slate-800 mb-2">確認刪除專標案</h3>
+      <p id="deleteModalText" class="text-sm text-slate-600 mb-6"></p>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeDeleteModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">取消</button>
+        <button onclick="confirmDeleteProject()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium cursor-pointer">確認刪除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 甘特圖 Modal -->
+  <div id="ganttModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-4xl w-full p-6 max-h-[85vh] flex flex-col fade-in">
+      <div class="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="text-lg font-bold text-slate-800">工程進度甘特圖</h3>
+          <p id="ganttSubtitle" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button onclick="closeGanttModal()" class="text-slate-400 hover:text-slate-600 text-2xl leading-none cursor-pointer">&times;</button>
+      </div>
+      <div id="ganttBody" class="overflow-auto flex-1 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- 輕量提示 Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg opacity-0 pointer-events-none transition-opacity duration-300 z-50 max-w-xs"></div>
+
+  <script>
+    const STORAGE_KEY = 'cht_bid_dashboard_v3';
+    let pendingImportMode = 'append'; // 'overwrite' | 'append'
+
+    function uid() {
+      return 'id_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    }
+
+    // 7 大項總額法評估指標與佐證資料參考項目
+    function defaultNetReviewItems() {
+      return [
+        {
+          id: 'nr_1',
+          indicator: '本公司為合約之主要義務人(55分)',
+          score: 55,
+          evidence: '1.客戶提供之需求文件。EX：email、訪談紀錄、會議紀錄、招標規格文件。<br>2.本公司簽約前提報客戶且經其同意之規劃建議書。EX：報價單、規劃建議書、投標文件<br>3.本公司送客戶確認之細部規劃文件(含時程、工作細項...等)。EX：報價單、細部設計書、投標文件、契約書<br>4.客戶及廠商合約。',
+          status: 'incomplete',
+          note: ''
+        },
+        {
+          id: 'nr_2',
+          indicator: '貨品銷售前或在客戶退貨後，本公司承擔絕大部分之存貨風險。(15分)',
+          score: 15,
+          evidence: '客戶及廠商合約。',
+          status: 'incomplete',
+          note: ''
+        },
+        {
+          id: 'nr_3',
+          indicator: '本公司有權直接或間接決定商品或勞務之售價。(5分)',
+          score: 5,
+          evidence: '1.本公司對廠商之詢/比/議資料。<br>&nbsp;&nbsp;1.1 詢比議價程序遴選之廠商需檢附BCRM三家以上詢/比/議價紀錄<br>&nbsp;&nbsp;1.2 有利於本公司得標之廠商須檢附BCRM詢/比/議價紀錄<br>&nbsp;&nbsp;1.3 已簽訂專案合作備忘錄(如:開口合約廠商)需有合作備忘錄或領料系統畫面<br>2.客戶對本公司之議價資料。EX：email、議價會議紀錄、報價單、決標文件',
+          status: 'incomplete',
+          note: ''
+        },
+        {
+          id: 'nr_4',
+          indicator: '本公司有權直接或間接更改商品或勞務之內容。(10分)',
+          score: 10,
+          evidence: '1.客戶提供之需求文件。<br>2.本公司簽約前提報客戶經客戶同意之規劃建議書。<br>3.本公司送客戶確認之細部規劃文件(含時程、工作細項...等)。<br>4.客戶及廠商合約。',
+          status: 'incomplete',
+          note: ''
+        },
+        {
+          id: 'nr_5',
+          indicator: '本公司可選擇由何供應商提供商品或勞務。(10分)',
+          score: 10,
+          evidence: '1.本公司對廠商之詢/比/議資料。<br>&nbsp;&nbsp;1.1 詢比議價程序遴選之廠商需檢附BCRM三家以上詢/比/議價紀錄。<br>&nbsp;&nbsp;1.2 有利於本公司得標之廠商須檢附BCRM詢/比/議價紀錄。<br>&nbsp;&nbsp;1.3 已簽訂專案合作備忘錄(如:開口合約廠商)需有合作備忘錄或領料系統畫面。',
+          status: 'incomplete',
+          note: ''
+        },
+        {
+          id: 'nr_6',
+          indicator: '本公司負責商品或勞務本質、型態、特性或規格之決定。(10分)',
+          score: 10,
+          evidence: '1.客戶提供之需求文件。<br>2.本公司簽約前提報客戶且經其同意之規劃建議書。<br>3.本公司送客戶確認之細部規劃文件(含時程、工作細項...等)。<br>4.客戶及廠商合約。',
+          status: 'incomplete',
+          note: ''
+        },
+        {
+          id: 'nr_7',
+          indicator: '顧客訂貨後或貨品運送時，本公司承擔存貨實體損失風險。(15分)',
+          score: 15,
+          evidence: '客戶及廠商合約。',
+          status: 'incomplete',
+          note: ''
+        }
+      ];
+    }
+
+    // 預設驗收文件清單
+    function defaultAcceptanceItems(type) {
+      if (type === '太陽光電案') {
+        return [
+          { id: uid(), doc: '竣工報告與設備清冊（光電模組／逆變器）', unit: '工程單位／維運', done: false, note: '' },
+          { id: uid(), doc: '台電併聯審查與掛表完成證明', unit: '台電／專案PM', done: false, note: '' },
+          { id: uid(), doc: '能源署設備登記核准函', unit: '專案PM／業主', done: false, note: '' },
+          { id: uid(), doc: '絕緣電阻與發電效能測試報告', unit: '品管／驗收單位', done: false, note: '' }
+        ];
+      }
+      return [
+        { id: uid(), doc: '專案竣工報告與軟硬體交付清單', unit: '專案PM／技術單位', done: false, note: '' },
+        { id: uid(), doc: '系統功能驗收測試紀錄表（UAT）', unit: '業主／驗收單位', done: false, note: '' },
+        { id: uid(), doc: '教育訓練簽到表與操作維護手冊', unit: '執行團隊', done: false, note: '' },
+        { id: uid(), doc: '保固切結書與資安檢核紀錄', unit: '法務／資安單位', done: false, note: '' }
+      ];
+    }
+
+    function createProject(dept, name) {
+      return {
+        id: uid(),
+        dept: dept === '高二企' ? '高二企' : '高一企',
+        name: name.trim(),
+        status: '已得標（執行中）',
+        signing: {
+          owner: { status: 'incomplete', expectedDate: '', reason: '' },
+          vendors: [
+            { id: uid(), vendorName: '主協力廠商 A', status: 'incomplete', expectedDate: '', reason: '' }
+          ]
+        },
+        netReview: {
+          items: defaultNetReviewItems()
+        },
+        progress: {
+          contractDeadline: '',
+          tasks: [
+            { id: uid(), name: 'Kick-off 與細部設計', start: '2026-12-20', end: '2027-01-10', percent: 30 },
+            { id: uid(), name: '設備採購與進場施工', start: '2027-01-11', end: '2027-02-28', percent: 0 }
+          ]
+        },
+        acceptance: {
+          type: '一般ICT',
+          items: defaultAcceptanceItems('一般ICT')
+        },
+        invoice: {
+          type: '一般發票', // '一般發票' | '預開發票'
+          date: '',
+          done: false
+        },
+        prepaidConvert: {
+          status: 'incomplete',
+          convertDate: ''
+        }
+      };
+    }
+
+    function seedData() {
+      const p1 = createProject('高一企', '115年度高雄智慧交控暨 AI 攝影機建置案');
+      p1.signing.owner = { status: 'complete', expectedDate: '', reason: '' };
+      p1.signing.vendors = [
+        { id: uid(), vendorName: '台達網通協力廠商', status: 'complete', expectedDate: '', reason: '' },
+        { id: uid(), vendorName: '港都光電工程行', status: 'incomplete', expectedDate: '2026-12-28', reason: '待廠商回簽用印正本' }
+      ];
+      p1.netReview.items[0].status = 'complete';
+      p1.netReview.items[0].note = '已附招標規格與投標規劃書';
+      p1.netReview.items[1].status = 'complete';
+      p1.progress.contractDeadline = '2027-03-31';
+      p1.progress.tasks = [
+        { id: uid(), name: '需求訪談與點位勘查', start: '2026-12-01', end: '2026-12-20', percent: 100 },
+        { id: uid(), name: '攝影機與光纖佈建', start: '2026-12-21', end: '2027-02-15', percent: 45 },
+        { id: uid(), name: '系統整合測試與試運轉', start: '2027-02-16', end: '2027-03-25', percent: 0 }
+      ];
+      p1.invoice.type = '預開發票';
+
+      const p2 = createProject('高一企', '科技園區 Wi-Fi 6 與資安防護維運標案');
+      p2.signing.owner.status = 'complete';
+      p2.signing.vendors[0].status = 'complete';
+      p2.netReview.items.forEach(i => i.status = 'complete');
+      p2.progress.contractDeadline = '2027-06-30';
+
+      const p3 = createProject('高二企', '南區工業廠房太陽光電建置與 EMS 整合案');
+      p3.acceptance.type = '太陽光電案';
+      p3.acceptance.items = defaultAcceptanceItems('太陽光電案');
+      p3.progress.contractDeadline = '2027-05-15';
+      p3.invoice.type = '預開發票';
+
+      return [p1, p2, p3];
+    }
+
+    let state = {
+      projects: [],
+      currentDept: '高一企',
+      currentProjectId: null,
+      currentStageKey: 'signing'
+    };
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state.projects = Array.isArray(parsed) ? parsed : seedData();
+        } else {
+          state.projects = seedData();
+        }
+      } catch (e) {
+        state.projects = seedData();
+      }
+      ensureValidSelection();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.projects));
+      } catch (e) {
+        showToast('儲存至瀏覽器失敗，請確認儲存空間');
+      }
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('opacity-0');
+      el.classList.add('opacity-100');
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => {
+        el.classList.remove('opacity-100');
+        el.classList.add('opacity-0');
+      }, 2400);
+    }
+
+    function getDeptProjects(dept = state.currentDept) {
+      return state.projects.filter(p => p.dept === dept);
+    }
+
+    function getCurrentProject() {
+      return state.projects.find(p => p.id === state.currentProjectId) || null;
+    }
+
+    function ensureValidSelection() {
+      const list = getDeptProjects();
+      if (list.length === 0) {
+        state.currentProjectId = null;
+      } else if (!list.some(p => p.id === state.currentProjectId)) {
+        state.currentProjectId = list[0].id;
+      }
+    }
+
+    function getStagesForProject(p) {
+      const stages = [
+        { key: 'signing', label: '簽約回報', sub: '業主 / 多廠商契約' },
+        { key: 'netReview', label: '總淨額審查', sub: '7 項總額法指標' },
+        { key: 'progress', label: '工程進度', sub: '履約期限 / 甘特圖' },
+        { key: 'acceptance', label: '驗收', sub: p.acceptance.type },
+        { key: 'invoice', label: '開立發票', sub: p.invoice.type }
+      ];
+      if (p.invoice.type === '預開發票') {
+        stages.push({ key: 'prepaidConvert', label: '預收轉營收', sub: '預開發票連動' });
+      }
+      return stages;
+    }
+
+    // 節點燈號：'complete' | 'warning' | 'active' | 'pending'
+    function getStageStatus(p, key) {
+      if (key === 'signing') {
+        const ownerDone = p.signing.owner.status === 'complete';
+        const vendors = p.signing.vendors || [];
+        const allVendorsDone = vendors.length > 0 && vendors.every(v => v.status === 'complete');
+        if (ownerDone && allVendorsDone) return 'complete';
+        const hasPendingInfo = (p.signing.owner.status === 'incomplete' && (p.signing.owner.expectedDate || p.signing.owner.reason)) ||
+          vendors.some(v => v.status === 'incomplete' && (v.expectedDate || v.reason));
+        if (ownerDone || vendors.some(v => v.status === 'complete') || hasPendingInfo) return 'warning';
+        return 'active';
+      }
+      if (key === 'netReview') {
+        const items = p.netReview.items || [];
+        const doneCount = items.filter(i => i.status === 'complete').length;
+        if (items.length > 0 && doneCount === items.length) return 'complete';
+        if (doneCount > 0) return 'active';
+        return 'pending';
+      }
+      if (key === 'progress') {
+        const tasks = p.progress.tasks || [];
+        if (tasks.length === 0) return 'pending';
+        const avg = tasks.reduce((s, t) => s + Number(t.percent || 0), 0) / tasks.length;
+        if (avg >= 100) return 'complete';
+        if (avg > 0 || p.progress.contractDeadline) return 'active';
+        return 'pending';
+      }
+      if (key === 'acceptance') {
+        const items = p.acceptance.items || [];
+        const doneCount = items.filter(i => i.done).length;
+        if (items.length > 0 && doneCount === items.length) return 'complete';
+        if (doneCount > 0) return 'active';
+        return 'pending';
+      }
+      if (key === 'invoice') {
+        if (p.invoice.done) return 'complete';
+        if (p.invoice.date) return 'active';
+        return 'pending';
+      }
+      if (key === 'prepaidConvert') {
+        if (p.prepaidConvert.status === 'complete') return 'complete';
+        if (p.prepaidConvert.convertDate) return 'warning';
+        return 'pending';
+      }
+      return 'pending';
+    }
+
+    function calcProjectCompletion(p) {
+      const stages = getStagesForProject(p);
+      const done = stages.filter(s => getStageStatus(p, s.key) === 'complete').length;
+      return { done, total: stages.length, pct: Math.round((done / stages.length) * 100) };
+    }
+
+    function switchDept(dept) {
+      state.currentDept = dept;
+      ensureValidSelection();
+      renderAll();
+    }
+
+    function selectProject(id) {
+      state.currentProjectId = id;
+      const p = getCurrentProject();
+      if (p) {
+        const validKeys = getStagesForProject(p).map(s => s.key);
+        if (!validKeys.includes(state.currentStageKey)) {
+          state.currentStageKey = 'signing';
+        }
+      }
+      renderAll();
+    }
+
+    function selectStage(key) {
+      state.currentStageKey = key;
+      renderTimeline();
+      renderStageDetail();
+    }
+
+    function renderAll() {
+      ['高一企', '高二企'].forEach(d => {
+        const btn = document.getElementById('tab-' + d);
+        if (d === state.currentDept) {
+          btn.className = 'px-6 py-2 rounded-lg text-sm font-semibold transition cursor-pointer bg-slate-900 text-white shadow-sm';
+        } else {
+          btn.className = 'px-6 py-2 rounded-lg text-sm font-semibold transition cursor-pointer text-slate-600 hover:bg-slate-100';
+        }
+      });
+
+      document.getElementById('currentDeptLabel').textContent = state.currentDept;
+
+      const list = getDeptProjects();
+      let completedProjects = 0;
+      let warningProjects = 0;
+      list.forEach(p => {
+        const c = calcProjectCompletion(p);
+        if (c.done === c.total) completedProjects++;
+        if (getStagesForProject(p).some(s => getStageStatus(p, s.key) === 'warning')) warningProjects++;
+      });
+
+      document.getElementById('deptStats').innerHTML = `
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 shadow-sm">
+          <div class="text-xs text-slate-500">專標案總數</div>
+          <div class="text-xl font-bold text-slate-800">${list.length}</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 shadow-sm">
+          <div class="text-xs text-slate-500">待補件／未完成</div>
+          <div class="text-xl font-bold text-amber-600">${warningProjects}</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 shadow-sm">
+          <div class="text-xs text-slate-500">全節點完成</div>
+          <div class="text-xl font-bold text-emerald-600">${completedProjects}</div>
+        </div>
+      `;
+
+      const selectEl = document.getElementById('projectSelect');
+      const p = getCurrentProject();
+      const summaryEl = document.getElementById('projectSummaryArea');
+      const timelineSec = document.getElementById('timelineSection');
+      const detailSec = document.getElementById('stageDetailSection');
+      const emptyEl = document.getElementById('emptyState');
+
+      if (!p) {
+        selectEl.innerHTML = `<option value="">（無專標案）</option>`;
+        summaryEl.innerHTML = '';
+        timelineSec.classList.add('hidden');
+        detailSec.classList.add('hidden');
+        emptyEl.classList.remove('hidden');
+        document.getElementById('emptyDeptName').textContent = state.currentDept;
+        return;
+      }
+
+      selectEl.innerHTML = list.map(proj => {
+        const c = calcProjectCompletion(proj);
+        return `<option value="${proj.id}" ${proj.id === state.currentProjectId ? 'selected' : ''}>${escapeHtml(proj.name)}（${c.pct}%）</option>`;
+      }).join('');
+
+      emptyEl.classList.add('hidden');
+      timelineSec.classList.remove('hidden');
+      detailSec.classList.remove('hidden');
+
+      const comp = calcProjectCompletion(p);
+      summaryEl.innerHTML = `
+        <div class="flex items-center justify-between text-xs mb-1.5">
+          <span class="font-semibold text-slate-600">整體檢核完成度</span>
+          <span class="font-bold text-sky-700">${comp.done} / ${comp.total} 節點（${comp.pct}%）</span>
+        </div>
+        <div class="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
+          <div class="h-full bg-gradient-to-r from-sky-500 to-emerald-500 rounded-full transition-all duration-300" style="width:${comp.pct}%"></div>
+        </div>
+      `;
+
+      renderTimeline();
+      renderStageDetail();
+    }
+
+    function renderTimeline() {
+      const p = getCurrentProject();
+      if (!p) return;
+      const stages = getStagesForProject(p);
+      const container = document.getElementById('timelineContainer');
+
+      let lastCompletedIdx = 0;
+      stages.forEach((s, idx) => {
+        if (getStageStatus(p, s.key) === 'complete') lastCompletedIdx = idx;
+      });
+      const progressPct = stages.length > 1 ? (lastCompletedIdx / (stages.length - 1)) * 100 : 0;
+
+      const nodesHtml = stages.map((s, idx) => {
+        const st = getStageStatus(p, s.key);
+        const isSelected = state.currentStageKey === s.key;
+
+        let dotClass = 'bg-slate-300 text-slate-600 border-white';
+        if (st === 'complete') dotClass = 'bg-emerald-500 text-white border-emerald-100';
+        else if (st === 'warning') dotClass = 'bg-amber-500 text-white border-amber-100';
+        else if (st === 'active') dotClass = 'bg-sky-500 text-white border-sky-100';
+
+        const ringClass = isSelected ? 'ring-4 ring-sky-200 scale-110' : 'hover:scale-105';
+        const textClass = isSelected ? 'text-sky-700 font-bold' : 'text-slate-700 font-semibold';
+
+        return `
+          <button type="button" onclick="selectStage('${s.key}')" class="node-btn relative z-10 flex flex-col items-center flex-1 group cursor-pointer px-1">
+            <div class="w-11 h-11 rounded-full border-4 flex items-center justify-center text-sm font-bold shadow-sm transition-all ${dotClass} ${ringClass}">
+              ${st === 'complete' ? '✓' : (idx + 1)}
+            </div>
+            <div class="mt-2.5 text-sm ${textClass} transition whitespace-nowrap">${s.label}</div>
+            <div class="text-[11px] text-slate-400 mt-0.5 whitespace-nowrap">${escapeHtml(s.sub)}</div>
+          </button>
+        `;
+      }).join('');
+
+      container.innerHTML = `
+        <div class="timeline-line" style="left: 8%; right: 8%;"></div>
+        <div class="timeline-progress" style="left: 8%; width: ${progressPct * 0.84}%;"></div>
+        <div class="flex items-start justify-between relative">
+          ${nodesHtml}
+        </div>
+      `;
+    }
+
+    function renderStageDetail() {
+      const p = getCurrentProject();
+      if (!p) return;
+      const el = document.getElementById('stageDetailSection');
+      const k = state.currentStageKey;
+
+      if (k === 'signing') el.innerHTML = renderSigningHtml(p);
+      else if (k === 'netReview') el.innerHTML = renderNetReviewHtml(p);
+      else if (k === 'progress') el.innerHTML = renderProgressHtml(p);
+      else if (k === 'acceptance') el.innerHTML = renderAcceptanceHtml(p);
+      else if (k === 'invoice') el.innerHTML = renderInvoiceHtml(p);
+      else if (k === 'prepaidConvert') el.innerHTML = renderPrepaidHtml(p);
+    }
+
+    // 1. 簽約回報（移除檔案上傳，改為勾選已完成即鎖定）
+    function renderSigningHtml(p) {
+      const owner = p.signing.owner;
+      const ownerLocked = owner.status === 'complete';
+
+      const vendorsHtml = (p.signing.vendors || []).map(v => {
+        const locked = v.status === 'complete';
+        return `
+          <div class="border rounded-xl p-4 space-y-3 transition ${locked ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/60'}">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-3 flex-wrap">
+                <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
+                  <button onclick="updateVendor('${v.id}', 'status', 'incomplete')" ${locked ? 'disabled' : ''} class="px-3 py-1.5 text-xs font-semibold transition ${!locked ? 'bg-amber-500 text-white cursor-pointer' : 'text-slate-400 cursor-not-allowed'}">未完成</button>
+                  <button onclick="updateVendor('${v.id}', 'status', 'complete')" class="px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${locked ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
+                </div>
+                <input type="text" value="${escapeAttr(v.vendorName)}" ${locked ? 'disabled' : ''} onchange="updateVendor('${v.id}', 'vendorName', this.value)" placeholder="廠商名稱" class="px-3 py-1.5 rounded-lg border text-sm font-medium w-48 ${locked ? 'bg-emerald-50 border-emerald-200 text-slate-600' : 'bg-white border-slate-300 focus:ring-2 focus:ring-sky-500'}" />
+                ${locked ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">🔒 已完成（已鎖定）</span>` : ''}
+              </div>
+              <div class="flex items-center gap-2">
+                ${locked
+                  ? `<button onclick="updateVendor('${v.id}', 'status', 'incomplete')" class="px-3 py-1.5 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-100 text-xs font-medium cursor-pointer">解鎖編輯</button>`
+                  : `<button onclick="removeVendor('${v.id}')" class="px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 text-xs font-medium cursor-pointer">移除</button>`
+                }
+              </div>
+            </div>
+            ${!locked ? `
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-amber-200/70">
+                <div>
+                  <label class="block text-xs font-semibold text-amber-800 mb-1">預計完成日期</label>
+                  <input type="date" value="${escapeAttr(v.expectedDate)}" onchange="updateVendor('${v.id}', 'expectedDate', this.value)" class="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-sm" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-semibold text-amber-800 mb-1">未完成原因說明</label>
+                  <input type="text" value="${escapeAttr(v.reason)}" onchange="updateVendor('${v.id}', 'reason', this.value)" placeholder="請填寫尚未完成原因..." class="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm" />
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="space-y-6">
+          <div>
+            <h3 class="text-lg font-bold text-slate-800">簽約回報</h3>
+            <p class="text-xs text-slate-500">無須上傳檔案，勾選「已完成」後該項目將自動鎖定以防誤改。</p>
+          </div>
+
+          <!-- 業主契約書 -->
+          <div class="border rounded-xl p-4 space-y-3 transition ${ownerLocked ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-white'}">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-3 flex-wrap">
+                <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
+                  <button onclick="updateOwner('status', 'incomplete')" ${ownerLocked ? 'disabled' : ''} class="px-3 py-1.5 text-xs font-semibold transition ${!ownerLocked ? 'bg-amber-500 text-white cursor-pointer' : 'text-slate-400 cursor-not-allowed'}">未完成</button>
+                  <button onclick="updateOwner('status', 'complete')" class="px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${ownerLocked ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
+                </div>
+                <span class="font-bold text-slate-800 text-sm">專案業主契約書</span>
+                ${ownerLocked ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">🔒 已完成（已鎖定）</span>` : ''}
+              </div>
+              ${ownerLocked
+                ? `<button onclick="updateOwner('status', 'incomplete')" class="px-3 py-1.5 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-100 text-xs font-medium cursor-pointer self-start sm:self-auto">解鎖編輯</button>`
+                : ''
+              }
+            </div>
+            ${!ownerLocked ? `
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-amber-200/70">
+                <div>
+                  <label class="block text-xs font-semibold text-amber-800 mb-1">預計完成日期</label>
+                  <input type="date" value="${escapeAttr(owner.expectedDate)}" onchange="updateOwner('expectedDate', this.value)" class="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-sm" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-semibold text-amber-800 mb-1">未完成原因說明</label>
+                  <input type="text" value="${escapeAttr(owner.reason)}" onchange="updateOwner('reason', this.value)" placeholder="請填寫尚未完成原因..." class="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm" />
+                </div>
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- 多筆廠商契約書 -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <h4 class="text-sm font-bold text-slate-700">專案廠商契約書（可新增多個廠商）</h4>
+              <button onclick="addVendor()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium transition cursor-pointer">
+                ＋ 新增廠商
+              </button>
+            </div>
+            ${vendorsHtml || '<p class="text-sm text-slate-400 py-3">尚無廠商資料，請點擊右上方「新增廠商」。</p>'}
+          </div>
+        </div>
+      `;
+    }
+
+    // 2. 總淨額審查（7 大項總額法評估指標 + 佐證資料參考項目 + 備註）
+    function renderNetReviewHtml(p) {
+      const items = p.netReview.items || [];
+      const totalScore = items.filter(i => i.status === 'complete').reduce((sum, i) => sum + Number(i.score || 0), 0);
+
+      const rowsHtml = items.map(item => {
+        const isDone = item.status === 'complete';
+        return `
+          <tr class="border-b border-slate-200 align-top ${isDone ? 'bg-emerald-50/30' : 'bg-white'}">
+            <td class="p-3 whitespace-nowrap">
+              <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
+                <button onclick="updateNetItemStatus('${item.id}', 'incomplete')" class="px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${!isDone ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
+                <button onclick="updateNetItemStatus('${item.id}', 'complete')" class="px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${isDone ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
+              </div>
+            </td>
+            <td class="p-3 text-sm font-semibold text-slate-800 min-w-[200px]">
+              ${escapeHtml(item.indicator)}
+            </td>
+            <td class="p-3 text-xs leading-relaxed text-slate-600 min-w-[280px]">
+              ${item.evidence}
+            </td>
+            <td class="p-3 min-w-[180px]">
+              <textarea rows="3" onchange="updateNetNote('${item.id}', this.value)" placeholder="請填寫符合狀況說明或備註..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-sky-500">${escapeHtml(item.note)}</textarea>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-lg font-bold text-slate-800">總淨額審查（總額法評估指標檢核表）</h3>
+              <p class="text-xs text-slate-500">請逐項切換「已完成 / 未完成」，並參考右側佐證資料於最右欄填寫備註。</p>
+            </div>
+            <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border ${totalScore >= 80 ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}">
+              <span class="text-xs font-medium">目前勾選累計得分：</span>
+              <span class="text-lg font-bold">${totalScore} 分</span>
+              <span class="text-xs font-semibold">${totalScore >= 80 ? '（符合總額法）' : '（未達 80 分）'}</span>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-100 text-slate-700 text-xs uppercase border-b border-slate-200">
+                <tr>
+                  <th class="p-3 font-bold">檢核狀態</th>
+                  <th class="p-3 font-bold">總額法評估指標</th>
+                  <th class="p-3 font-bold">佐證資料參考項目</th>
+                  <th class="p-3 font-bold">備註</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rowsHtml}
+              </tbody>
+            </table>
+          </div>
+
+          <p class="text-xs font-semibold text-rose-600">
+            符合狀況描述請務必說明並註記佐證資料相符之處，得分80分以上為總額法。
+          </p>
+        </div>
+      `;
+    }
+
+    // 3. 工程進度與甘特圖
+    function renderProgressHtml(p) {
+      const tasksHtml = (p.progress.tasks || []).map(t => `
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center p-3 rounded-xl border border-slate-200 bg-slate-50/60">
+          <div class="md:col-span-4">
+            <input type="text" value="${escapeAttr(t.name)}" onchange="updateTask('${t.id}', 'name', this.value)" placeholder="重要工進項目名稱" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-sm" />
+          </div>
+          <div class="md:col-span-2">
+            <input type="date" value="${escapeAttr(t.start)}" onchange="updateTask('${t.id}', 'start', this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+          </div>
+          <div class="md:col-span-2">
+            <input type="date" value="${escapeAttr(t.end)}" onchange="updateTask('${t.id}', 'end', this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+          </div>
+          <div class="md:col-span-3 flex items-center gap-2">
+            <input type="range" min="0" max="100" value="${t.percent || 0}" oninput="updateTask('${t.id}', 'percent', Number(this.value)); this.nextElementSibling.textContent = this.value + '%'" class="flex-1 accent-sky-600" />
+            <span class="text-xs font-bold text-slate-700 w-9 text-right">${t.percent || 0}%</span>
+          </div>
+          <div class="md:col-span-1 text-right">
+            <button onclick="removeTask('${t.id}')" class="text-xs text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg cursor-pointer">刪除</button>
+          </div>
+        </div>
+      `).join('');
+
+      return `
+        <div class="space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-800">工程進度</h3>
+              <p class="text-xs text-slate-500">管理業主履約期限與重要工進時程，並可一鍵產出甘特圖</p>
+            </div>
+            <button onclick="openGanttModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-sm transition self-start sm:self-auto cursor-pointer">
+              📊 產出甘特圖
+            </button>
+          </div>
+
+          <div class="max-w-xs">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">業主履約期限</label>
+            <input type="date" value="${escapeAttr(p.progress.contractDeadline)}" onchange="updateDeadline(this.value)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium bg-white" />
+          </div>
+
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h4 class="text-sm font-bold text-slate-700">重要工進與時程</h4>
+              <button onclick="addTask()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium cursor-pointer">
+                ＋ 新增工進
+              </button>
+            </div>
+            <div class="hidden md:grid grid-cols-12 gap-2 px-3 text-[11px] font-semibold text-slate-400">
+              <div class="col-span-4">工進項目</div>
+              <div class="col-span-2">開始日期</div>
+              <div class="col-span-2">預計完成</div>
+              <div class="col-span-3">進度 (%)</div>
+              <div class="col-span-1"></div>
+            </div>
+            ${tasksHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    // 4. 驗收
+    function renderAcceptanceHtml(p) {
+      const itemsHtml = (p.acceptance.items || []).map(item => `
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center p-3 rounded-xl border border-slate-200 bg-slate-50/50">
+          <div class="md:col-span-5 flex items-center gap-2.5">
+            <input type="checkbox" ${item.done ? 'checked' : ''} onchange="toggleAcceptItem('${item.id}', this.checked)" class="w-4 h-4 rounded text-emerald-600" />
+            <span class="text-sm font-medium ${item.done ? 'text-slate-400 line-through' : 'text-slate-800'}">${escapeHtml(item.doc)}</span>
+          </div>
+          <div class="md:col-span-3">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-200 text-slate-700">
+              單位：${escapeHtml(item.unit)}
+            </span>
+          </div>
+          <div class="md:col-span-4">
+            <input type="text" value="${escapeAttr(item.note)}" onchange="updateAcceptNote('${item.id}', this.value)" placeholder="備註／簽核進度" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
+          </div>
+        </div>
+      `).join('');
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-800">驗收</h3>
+              <p class="text-xs text-slate-500">可切換案件類型，檢核文件與會辦單位可依後續提供清單持續擴充</p>
+            </div>
+            <div class="inline-flex rounded-xl border border-slate-300 bg-slate-100 p-1 self-start">
+              <button onclick="switchAcceptanceType('一般ICT')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${p.acceptance.type === '一般ICT' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-600'}">一般 ICT</button>
+              <button onclick="switchAcceptanceType('太陽光電案')" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${p.acceptance.type === '太陽光電案' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-600'}">太陽光電案</button>
+            </div>
+          </div>
+          <div class="space-y-2.5">${itemsHtml}</div>
+        </div>
+      `;
+    }
+
+    // 5. 開立發票（簡化版：只留開票日期與已完成勾選）
+    function renderInvoiceHtml(p) {
+      const inv = p.invoice;
+      return `
+        <div class="space-y-5">
+          <div>
+            <h3 class="text-lg font-bold text-slate-800">開立發票</h3>
+            <p class="text-xs text-slate-500">若選擇「預開發票」，上方橫式時間軸會自動新增「預收轉營收」檢核點。</p>
+          </div>
+
+          <div class="inline-flex rounded-xl border border-slate-300 bg-slate-100 p-1 flex-wrap gap-1">
+            <button onclick="updateInvoice('type', '一般發票')" class="px-4 py-2 rounded-lg text-sm font-semibold transition cursor-pointer ${inv.type === '一般發票' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">一般發票</button>
+            <button onclick="updateInvoice('type', '預開發票')" class="px-4 py-2 rounded-lg text-sm font-semibold transition cursor-pointer ${inv.type === '預開發票' ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-600'}">預開發票（連動預收轉營收）</button>
+          </div>
+
+          <div class="max-w-xs">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">開票日期</label>
+            <input type="date" value="${escapeAttr(inv.date)}" onchange="updateInvoice('date', this.value)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+          </div>
+
+          <div class="pt-1">
+            <label class="inline-flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" ${inv.done ? 'checked' : ''} onchange="updateInvoice('done', this.checked)" class="w-4 h-4 rounded text-emerald-600" />
+              <span class="text-sm font-semibold text-slate-800">已完成開立發票</span>
+            </label>
+          </div>
+        </div>
+      `;
+    }
+
+    // 6. 預收轉營收（簡化版：只留轉營收日期與未完成/已完成切換）
+    function renderPrepaidHtml(p) {
+      const pc = p.prepaidConvert;
+      return `
+        <div class="space-y-5">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h3 class="text-lg font-bold text-slate-800">預收轉營收</h3>
+              <p class="text-xs text-slate-500">因前一階段選擇「預開發票」，故自動啟用此檢核節點。</p>
+            </div>
+            <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
+              <button onclick="updatePrepaid('status', 'incomplete')" class="px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${pc.status === 'incomplete' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
+              <button onclick="updatePrepaid('status', 'complete')" class="px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${pc.status === 'complete' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
+            </div>
+          </div>
+
+          <div class="max-w-xs">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">轉營收日期</label>
+            <input type="date" value="${escapeAttr(pc.convertDate)}" onchange="updatePrepaid('convertDate', this.value)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
+          </div>
+        </div>
+      `;
+    }
+
+    // --- 狀態更新函式 ---
+    function updateOwner(field, value) {
+      const p = getCurrentProject(); if (!p) return;
+      p.signing.owner[field] = value;
+      saveState(); renderAll();
+    }
+    function addVendor() {
+      const p = getCurrentProject(); if (!p) return;
+      p.signing.vendors.push({ id: uid(), vendorName: '新協力廠商', status: 'incomplete', expectedDate: '', reason: '' });
+      saveState(); renderAll();
+    }
+    function removeVendor(vid) {
+      const p = getCurrentProject(); if (!p) return;
+      p.signing.vendors = p.signing.vendors.filter(v => v.id !== vid);
+      saveState(); renderAll();
+    }
+    function updateVendor(vid, field, value) {
+      const p = getCurrentProject(); if (!p) return;
+      const v = p.signing.vendors.find(x => x.id === vid); if (!v) return;
+      v[field] = value;
+      saveState(); renderAll();
+    }
+
+    function updateNetItemStatus(id, status) {
+      const p = getCurrentProject(); if (!p) return;
+      const item = p.netReview.items.find(x => x.id === id); if (!item) return;
+      item.status = status;
+      saveState(); renderAll();
+    }
+    function updateNetNote(id, val) {
+      const p = getCurrentProject(); if (!p) return;
+      const item = p.netReview.items.find(x => x.id === id); if (!item) return;
+      item.note = val;
+      saveState();
+    }
+
+    function updateDeadline(val) {
+      const p = getCurrentProject(); if (!p) return;
+      p.progress.contractDeadline = val;
+      saveState(); renderAll();
+    }
+    function addTask() {
+      const p = getCurrentProject(); if (!p) return;
+      const today = new Date().toISOString().slice(0, 10);
+      p.progress.tasks.push({ id: uid(), name: '新工進項目', start: today, end: today, percent: 0 });
+      saveState(); renderAll();
+    }
+    function removeTask(tid) {
+      const p = getCurrentProject(); if (!p) return;
+      p.progress.tasks = p.progress.tasks.filter(t => t.id !== tid);
+      saveState(); renderAll();
+    }
+    function updateTask(tid, field, val) {
+      const p = getCurrentProject(); if (!p) return;
+      const t = p.progress.tasks.find(x => x.id === tid); if (!t) return;
+      t[field] = val;
+      saveState();
+      if (field !== 'percent') renderTimeline();
+    }
+
+    function switchAcceptanceType(type) {
+      const p = getCurrentProject(); if (!p) return;
+      if (p.acceptance.type === type) return;
+      p.acceptance.type = type;
+      p.acceptance.items = defaultAcceptanceItems(type);
+      saveState(); renderAll();
+      showToast('已切換為「' + type + '」驗收檢核項目');
+    }
+    function toggleAcceptItem(id, checked) {
+      const p = getCurrentProject(); if (!p) return;
+      const item = p.acceptance.items.find(x => x.id === id); if (!item) return;
+      item.done = checked;
+      saveState(); renderAll();
+    }
+    function updateAcceptNote(id, val) {
+      const p = getCurrentProject(); if (!p) return;
+      const item = p.acceptance.items.find(x => x.id === id); if (!item) return;
+      item.note = val;
+      saveState();
+    }
+
+    function updateInvoice(field, val) {
+      const p = getCurrentProject(); if (!p) return;
+      p.invoice[field] = val;
+      if (field === 'type' && val !== '預開發票' && state.currentStageKey === 'prepaidConvert') {
+        state.currentStageKey = 'invoice';
+      }
+      saveState(); renderAll();
+    }
+
+    function updatePrepaid(field, val) {
+      const p = getCurrentProject(); if (!p) return;
+      p.prepaidConvert[field] = val;
+      saveState(); renderAll();
+    }
+
+    // --- 甘特圖 Modal ---
+    function openGanttModal() {
+      const p = getCurrentProject(); if (!p) return;
+      document.getElementById('ganttSubtitle').textContent = `${p.dept}｜${p.name}` + (p.progress.contractDeadline ? `（業主履約期限：${p.progress.contractDeadline}）` : '');
+      const tasks = (p.progress.tasks || []).filter(t => t.start && t.end);
+      const body = document.getElementById('ganttBody');
+
+      if (tasks.length === 0) {
+        body.innerHTML = `<p class="text-sm text-slate-500 text-center py-8">請先填寫至少一筆工進的「開始日期」與「預計完成日期」。</p>`;
+      } else {
+        const times = tasks.flatMap(t => [new Date(t.start).getTime(), new Date(t.end).getTime()]);
+        if (p.progress.contractDeadline) times.push(new Date(p.progress.contractDeadline).getTime());
+        const minT = Math.min(...times);
+        const maxT = Math.max(...times);
+        const span = Math.max(maxT - minT, 86400000);
+
+        const deadlineHtml = p.progress.contractDeadline
+          ? `<div class="text-xs text-rose-600 font-semibold mb-2">▲ 紅虛線為業主履約期限（${p.progress.contractDeadline}）</div>`
+          : '';
+
+        const rows = tasks.map(t => {
+          const s = new Date(t.start).getTime();
+          const e = Math.max(new Date(t.end).getTime(), s);
+          const leftPct = ((s - minT) / span) * 100;
+          const widthPct = Math.max(((e - s) / span) * 100, 3);
+          const deadlineLine = p.progress.contractDeadline ? (() => {
+            const dPos = ((new Date(p.progress.contractDeadline).getTime() - minT) / span) * 100;
+            return `<div class="absolute top-0 bottom-0 border-l-2 border-dashed border-rose-500 z-10" style="left:${dPos}%"></div>`;
+          })() : '';
+          return `
+            <div class="grid grid-cols-12 gap-3 items-center">
+              <div class="col-span-4 text-sm font-medium text-slate-700 truncate" title="${escapeAttr(t.name)}">${escapeHtml(t.name)}</div>
+              <div class="col-span-8">
+                <div class="relative h-7 bg-slate-100 rounded-lg overflow-hidden">
+                  ${deadlineLine}
+                  <div class="absolute top-1 bottom-1 bg-sky-200 rounded-md overflow-hidden" style="left:${leftPct}%; width:${widthPct}%;">
+                    <div class="h-full bg-sky-600" style="width:${t.percent || 0}%"></div>
+                  </div>
+                </div>
+                <div class="flex justify-between text-[10px] text-slate-400 mt-0.5">
+                  <span>${t.start} ～ ${t.end}</span>
+                  <span class="font-semibold text-slate-600">完成 ${t.percent || 0}%</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        body.innerHTML = deadlineHtml + `<div class="space-y-4">${rows}</div>`;
+      }
+
+      const modal = document.getElementById('ganttModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeGanttModal() {
+      const modal = document.getElementById('ganttModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // --- Excel 雙模式匯入 ---
+    function openImportModeModal() {
+      const m = document.getElementById('importModeModal');
+      m.classList.remove('hidden'); m.classList.add('flex');
+    }
+    function closeImportModeModal() {
+      const m = document.getElementById('importModeModal');
+      m.classList.add('hidden'); m.classList.remove('flex');
+    }
+    function chooseImportMode(mode) {
+      pendingImportMode = mode;
+      closeImportModeModal();
+      document.getElementById('excelInput').click();
+    }
+
+    function downloadTemplate() {
+      try {
+        const wsData = [
+          ['企客科', '專標案名稱'],
+          ['高一企', '115年度範例標案 A（智慧建築系統）'],
+          ['高二企', '115年度範例標案 B（太陽光電建置）']
+        ];
+        const ws = XLSX.utils.aoa_to_sheet(wsData);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, '專標案清單');
+        XLSX.writeFile(wb, '專標案匯入範本.xlsx');
+        showToast('已下載 Excel 匯入範本');
+      } catch (err) {
+        showToast('下載範本失敗：' + err.message);
+      }
+    }
+
+    function handleExcelImport(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const sheet = workbook.Sheets[workbook.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+          const imported = [];
+          rows.forEach((row, idx) => {
+            if (!row || row.length < 2) return;
+            const colA = String(row[0] || '').trim();
+            const colB = String(row[1] || '').trim();
+            if (!colB) return;
+            if (idx === 0 && (colA.includes('企客') || colB.includes('名稱'))) return;
+            if (colA === '高一企' || colA === '高二企') {
+              imported.push(createProject(colA, colB));
+            }
+          });
+          if (imported.length > 0) {
+            if (pendingImportMode === 'overwrite') {
+              state.projects = imported;
+              showToast(`已覆蓋完整資料，共匯入 ${imported.length} 筆專標案！`);
+            } else {
+              state.projects = state.projects.concat(imported);
+              showToast(`已新增案源 ${imported.length} 筆專標案！`);
+            }
+            ensureValidSelection();
+            saveState(); renderAll();
+          } else {
+            showToast('找不到符合格式的資料（A欄：高一企/高二企，B欄：名稱）');
+          }
+        } catch (err) {
+          showToast('讀取 Excel 檔案失敗：' + err.message);
+        }
+        e.target.value = '';
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // --- 一鍵清除（密碼 1111） ---
+    function openClearModal() {
+      document.getElementById('adminPasswordInput').value = '';
+      document.getElementById('clearErrorMsg').classList.add('hidden');
+      document.getElementById('clearStep1').classList.remove('hidden');
+      document.getElementById('clearStep2').classList.add('hidden');
+      const m = document.getElementById('clearModal');
+      m.classList.remove('hidden'); m.classList.add('flex');
+      setTimeout(() => document.getElementById('adminPasswordInput').focus(), 50);
+    }
+    function closeClearModal() {
+      const m = document.getElementById('clearModal');
+      m.classList.add('hidden'); m.classList.remove('flex');
+    }
+    function verifyClearPassword() {
+      const pwd = document.getElementById('adminPasswordInput').value.trim();
+      const errEl = document.getElementById('clearErrorMsg');
+      if (pwd === '1111') {
+        errEl.classList.add('hidden');
+        document.getElementById('clearStep1').classList.add('hidden');
+        document.getElementById('clearStep2').classList.remove('hidden');
+      } else {
+        errEl.textContent = '密碼錯誤，請重新輸入！';
+        errEl.classList.remove('hidden');
+      }
+    }
+    function executeClearAll() {
+      state.projects = [];
+      state.currentProjectId = null;
+      saveState(); closeClearModal(); renderAll();
+      showToast('已清除全部專標案資料');
+    }
+
+    // --- 自建 / 刪除單一專標案 ---
+    function openAddModal() {
+      document.getElementById('newDept').value = state.currentDept;
+      document.getElementById('newName').value = '';
+      const modal = document.getElementById('addModal');
+      modal.classList.remove('hidden'); modal.classList.add('flex');
+      setTimeout(() => document.getElementById('newName').focus(), 50);
+    }
+    function closeAddModal() {
+      const modal = document.getElementById('addModal');
+      modal.classList.add('hidden'); modal.classList.remove('flex');
+    }
+    function submitNewProject() {
+      const dept = document.getElementById('newDept').value;
+      const name = document.getElementById('newName').value.trim();
+      if (!name) { showToast('請輸入專標案名稱'); return; }
+      const p = createProject(dept, name);
+      state.projects.push(p);
+      state.currentDept = p.dept;
+      state.currentProjectId = p.id;
+      state.currentStageKey = 'signing';
+      saveState(); closeAddModal(); renderAll();
+      showToast('已建立專標案：' + name);
+    }
+
+    function openDeleteModal() {
+      const p = getCurrentProject(); if (!p) return;
+      document.getElementById('deleteModalText').textContent = `確定要刪除「${p.name}」嗎？此動作無法復原。`;
+      const m = document.getElementById('deleteModal');
+      m.classList.remove('hidden'); m.classList.add('flex');
+    }
+    function closeDeleteModal() {
+      const m = document.getElementById('deleteModal');
+      m.classList.add('hidden'); m.classList.remove('flex');
+    }
+    function confirmDeleteProject() {
+      const p = getCurrentProject(); if (!p) return;
+      state.projects = state.projects.filter(x => x.id !== p.id);
+      ensureValidSelection();
+      saveState(); closeDeleteModal(); renderAll();
+      showToast('已刪除專標案');
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+    function escapeAttr(str) {
+      return escapeHtml(str);
+    }
+
+    window.onload = function () {
+      loadState();
+      renderAll();
+    };
+  </script>
+</body>
+</html>
