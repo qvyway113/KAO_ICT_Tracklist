@@ -365,7 +365,16 @@
     import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+    const firebaseConfig = {
+  apiKey: "AIzaSyCI3SqjMHyyDvDDZ13iIOmxat_cKDR8MwY",
+  authDomain: "cht-bid-dashboard.firebaseapp.com",
+  projectId: "cht-bid-dashboard",
+  storageBucket: "cht-bid-dashboard.firebasestorage.app",
+  messagingSenderId: "548447037750",
+  appId: "1:548447037750:web:2e2413c8e17425c7ae6b97",
+  measurementId: "G-CPXC528C0X"
+};
+
     const LOCAL_STORAGE_KEY = 'cht_bid_dashboard_v5_local';
     const ADMIN_PASSWORD = '1727';
     // 允許註冊與登入的公司 Email 網域（如需更換，修改此行即可）
