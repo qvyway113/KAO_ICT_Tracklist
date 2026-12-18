@@ -307,393 +307,81 @@
   <!-- 輕量提示 Toast -->
   <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg opacity-0 pointer-events-none transition-opacity duration-300 z-50 max-w-xs"></div>
 
+  <!-- 公司網域登入／註冊遮罩畫面（僅在雲端模式且尚未登入時顯示） -->
+  <div id="authModal" class="fixed inset-0 bg-slate-900/95 backdrop-blur-sm z-[60] hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 sm:p-8 space-y-5">
+      <div class="text-center space-y-1.5">
+        <div class="w-12 h-12 mx-auto rounded-xl bg-sky-500 text-white flex items-center justify-center font-bold text-2xl shadow">
+          標
+        </div>
+        <h2 class="text-xl font-bold text-slate-900">專標案可視化儀表板</h2>
+        <p class="text-xs text-slate-500">
+          僅限 <span id="allowedDomainLabel" class="font-semibold text-sky-700">@cht.com.tw</span> 公司信箱註冊與登入
+        </p>
+      </div>
+
+      <div class="inline-flex w-full bg-slate-100 p-1 rounded-xl">
+        <button type="button" id="authTabLogin" onclick="switchAuthMode('login')" class="flex-1 py-2 rounded-lg text-sm font-semibold transition bg-white text-slate-900 shadow-sm">
+          登入
+        </button>
+        <button type="button" id="authTabRegister" onclick="switchAuthMode('register')" class="flex-1 py-2 rounded-lg text-sm font-semibold transition text-slate-600">
+          註冊帳號
+        </button>
+      </div>
+
+      <div class="space-y-3.5">
+        <div>
+          <label for="authEmail" class="block text-xs font-semibold text-slate-700 mb-1">公司電子郵件</label>
+          <input type="email" id="authEmail" placeholder="name@cht.com.tw" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500" />
+        </div>
+        <div>
+          <label for="authPassword" class="block text-xs font-semibold text-slate-700 mb-1">密碼（至少 6 碼）</label>
+          <input type="password" id="authPassword" placeholder="請輸入密碼" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500" onkeydown="if(event.key==='Enter') submitAuthForm()" />
+        </div>
+        <p id="authErrorMsg" class="text-xs text-rose-600 font-medium hidden"></p>
+      </div>
+
+      <button type="button" id="authSubmitBtn" onclick="submitAuthForm()" class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold shadow-sm transition">
+        登入系統
+      </button>
+
+      <div class="flex items-center justify-between text-xs text-slate-500 pt-1">
+        <button type="button" onclick="sendResetPassword()" class="text-sky-600 hover:underline font-medium">忘記密碼？寄送重設信</button>
+        <span class="text-slate-400">高一企・高二企</span>
+      </div>
+    </div>
+  </div>
+
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      sendPasswordResetEmail,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-    const firebaseConfig = {
-  apiKey: "AIzaSyCI3SqjMHyyDvDDZ13iIOmxat_cKDR8MwY",
-  authDomain: "cht-bid-dashboard.firebaseapp.com",
-  projectId: "cht-bid-dashboard",
-  storageBucket: "cht-bid-dashboard.firebasestorage.app",
-  messagingSenderId: "548447037750",
-  appId: "1:548447037750:web:2e2413c8e17425c7ae6b97",
-  measurementId: "G-CPXC528C0X"
-};
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
     const LOCAL_STORAGE_KEY = 'cht_bid_dashboard_v5_local';
     const ADMIN_PASSWORD = '1727';
+    // 允許註冊與登入的公司 Email 網域（如需更換，修改此行即可）
+    const ALLOWED_DOMAIN = '@cht.com.tw';
 
     let app = null;
     let auth = null;
     let db = null;
     let currentUser = null;
     let unsubscribeProjects = null;
-
-    const SOLAR_PROGRESS_TEMPLATES = [
-      'PV/INV下單',
-      '廠商施工',
-      '台電併聯審查',
-      '能源局同意備案',
-      '免雜備查',
-      '免雜報竣掛表',
-      '併聯試運轉函'
-    ];
-
-    let state = {
-      projects: [],
-      currentDept: '高一企',
-      filterGroup: '',
-      filterAM: '',
-      filterPM: '',
-      currentProjectId: null,
-      currentStageKey: 'signing',
-      activeSigningVendorId: null,
-      activeAcceptVendorId: null
-    };
-
-    function uid() {
-      return 'id_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-    }
-
-    // 擷取廠商名稱前面 2~5 個中文字，遇換行或英文字母／非中文字元即截斷
-    function extractLeadingChinese(str) {
-      const s = String(str || '').trim();
-      if (!s) return '未命名廠商';
-      const firstLine = s.split(/[\r\n]/)[0].trim();
-      const match = firstLine.match(/^[\u4e00-\u9fa5]{1,5}/);
-      if (match && match[0]) return match[0];
-      return firstLine.slice(0, 5) || '未命名廠商';
-    }
-
-    function escapeHtml(str) {
-      return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
-    }
-    function escapeAttr(str) {
-      return escapeHtml(str);
-    }
-
-    function showToast(msg) {
-      const el = document.getElementById('toast');
-      if (!el) return;
-      el.textContent = msg;
-      el.classList.remove('opacity-0');
-      el.classList.add('opacity-100');
-      clearTimeout(el._timer);
-      el._timer = setTimeout(() => {
-        el.classList.remove('opacity-100');
-        el.classList.add('opacity-0');
-      }, 2400);
-    }
-
-    function updateSyncBadge(mode, text) {
-      const el = document.getElementById('syncStatusBadge');
-      if (!el) return;
-      if (mode === 'online') {
-        el.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
-        el.innerHTML = `<i class="w-1.5 h-1.5 rounded-full bg-emerald-400"></i>${text || '雲端即時同步'}`;
-      } else if (mode === 'syncing') {
-        el.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/30';
-        el.innerHTML = `<i class="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"></i>${text || '同步中...'}`;
-      } else {
-        el.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/30';
-        el.innerHTML = `<i class="w-1.5 h-1.5 rounded-full bg-amber-400"></i>${text || '本機預覽模式'}`;
-      }
-    }
-
-    function defaultNetReviewItems() {
-      return [
-        {
-          id: uid(),
-          indicator: '本公司為合約之主要義務人(55分)',
-          score: 55,
-          reference: '1.客戶提供之需求文件。EX：email、訪談紀錄、會議紀錄、招標規格文件。\n2.本公司簽約前提報客戶且經其同意之規劃建議書。EX：報價單、規劃建議書、投標文件\n3.本公司送客戶確認之細部規劃文件(含時程、工作細項...等)。EX：報價單、細部設計書、投標文件、契約書\n4.客戶及廠商合約。',
-          status: 'incomplete',
-          note: ''
-        },
-        {
-          id: uid(),
-          indicator: '貨品銷售前或在客戶退貨後，本公司承擔絕大部分之存貨風險。(15分)',
-          score: 15,
-          reference: '客戶及廠商合約。',
-          status: 'incomplete',
-          note: ''
-        },
-        {
-          id: uid(),
-          indicator: '本公司有權直接或間接決定商品或勞務之售價。(5分)',
-          score: 5,
-          reference: '1.本公司對廠商之詢/比/議資料。\n  1.1 詢比議價程序遴選之廠商需檢附BCRM三家以上詢/比/議價紀錄\n  1.2 有利於本公司得標之廠商須檢附BCRM詢/比/議價紀錄\n  1.3 已簽訂專案合作備忘錄(如:開口合約廠商)需有合作備忘錄或領料系統畫面\n2.客戶對本公司之議價資料。EX：email、議價會議紀錄、報價單、決標文件',
-          status: 'incomplete',
-          note: ''
-        },
-        {
-          id: uid(),
-          indicator: '本公司有權直接或間接更改商品或勞務之內容。(10分)',
-          score: 10,
-          reference: '1.客戶提供之需求文件。\n2.本公司簽約前提報客戶經客戶同意之規劃建議書。\n3.本公司送客戶確認之細部規劃文件(含時程、工作細項...等)。\n4.客戶及廠商合約。',
-          status: 'incomplete',
-          note: ''
-        },
-        {
-          id: uid(),
-          indicator: '本公司可選擇由何供應商提供商品或勞務。(10分)',
-          score: 10,
-          reference: '1.本公司對廠商之詢/比/議資料。\n  1.1 詢比議價程序遴選之廠商需檢附BCRM三家以上詢/比/議價紀錄。\n  1.2 有利於本公司得標之廠商須檢附BCRM詢/比/議價紀錄。\n  1.3 已簽訂專案合作備忘錄(如:開口合約廠商)需有合作備忘錄或領料系統畫面。',
-          status: 'incomplete',
-          note: ''
-        },
-        {
-          id: uid(),
-          indicator: '本公司負責商品或勞務本質、型態、特性或規格之決定。(10分)',
-          score: 10,
-          reference: '1.客戶提供之需求文件。\n2.本公司簽約前提報客戶且經其同意之規劃建議書。\n3.本公司送客戶確認之細部規劃文件(含時程、工作細項...等)。\n4.客戶及廠商合約。',
-          status: 'incomplete',
-          note: ''
-        },
-        {
-          id: uid(),
-          indicator: '顧客訂貨後或貨品運送時，本公司承擔存貨實體損失風險。(15分)',
-          score: 15,
-          reference: '客戶及廠商合約。',
-          status: 'incomplete',
-          note: ''
-        }
-      ];
-    }
-
-    function defaultOwnerAcceptanceItems() {
-      return [
-        { id: uid(), label: '函報(通知)完工', status: 'incomplete', expectedDate: '' },
-        { id: uid(), label: '驗收文件準備', status: 'incomplete', expectedDate: '' },
-        { id: uid(), label: '驗收日期安排', status: 'incomplete', expectedDate: '' },
-        { id: uid(), label: '缺失改善', type: 'defect', hasDefect: '無', status: 'incomplete', expectedDate: '' },
-        { id: uid(), label: '驗收紀錄取得/上傳', status: 'incomplete', expectedDate: '' }
-      ];
-    }
-
-    function defaultVendorAcceptanceItems() {
-      return [
-        { id: uid(), label: '工程主辦通知供應啟動派驗', status: 'incomplete', expectedDate: '' },
-        { id: uid(), label: '派驗電子簽核(供應)', status: 'incomplete', expectedDate: '' },
-        { id: uid(), label: '驗收電子簽核(工程主辦單位)', status: 'incomplete', expectedDate: '' },
-        { id: uid(), label: '完成BCRM上傳', status: 'incomplete', expectedDate: '' }
-      ];
-    }
-
-    function defaultCaseTypeItems(type) {
-      if (type === '太陽光電案') {
-        return [
-          { id: uid(), doc: '竣工報告與設備清冊（光電模組／逆變器）', unit: '工程單位／維運', done: false, note: '' },
-          { id: uid(), doc: '台電併聯審查與掛表完成證明', unit: '台電／專案PM', done: false, note: '' },
-          { id: uid(), doc: '能源署設備登記核准函', unit: '專案PM／業主', done: false, note: '' },
-          { id: uid(), doc: '絕緣電阻與發電效能測試報告', unit: '品管／驗收單位', done: false, note: '' }
-        ];
-      }
-      return [
-        { id: uid(), doc: '專案竣工報告與軟硬體交付清單', unit: '專案PM／技術單位', done: false, note: '' },
-        { id: uid(), doc: '系統功能驗收測試紀錄表（UAT）', unit: '業主／驗收單位', done: false, note: '' },
-        { id: uid(), doc: '教育訓練簽到表與操作維護手冊', unit: '執行團隊', done: false, note: '' },
-        { id: uid(), doc: '保固切結書與資安檢核紀錄', unit: '法務／資安單位', done: false, note: '' }
-      ];
-    }
-
-    function ensureVendorAcceptanceMap(p) {
-      if (!p.acceptance) p.acceptance = { owner: defaultOwnerAcceptanceItems(), vendorMap: {} };
-      if (!Array.isArray(p.acceptance.owner)) p.acceptance.owner = defaultOwnerAcceptanceItems();
-      if (!p.acceptance.vendorMap) p.acceptance.vendorMap = {};
-      const vendors = p.signing?.vendors || [];
-      const activeIds = new Set(vendors.map(v => v.id));
-      vendors.forEach(v => {
-        if (!Array.isArray(p.acceptance.vendorMap[v.id])) {
-          p.acceptance.vendorMap[v.id] = defaultVendorAcceptanceItems();
-        }
-      });
-      Object.keys(p.acceptance.vendorMap).forEach(vid => {
-        if (!activeIds.has(vid)) delete p.acceptance.vendorMap[vid];
-      });
-    }
-
-    function createProject(dept, group, am, pm, name, rawVendorNames = []) {
-      const vendors = (rawVendorNames.length > 0 ? rawVendorNames : ['主協力廠商']).map(raw => ({
-        id: uid(),
-        vendorName: extractLeadingChinese(raw),
-        rawName: String(raw || '').trim(),
-        status: 'incomplete',
-        locked: false,
-        expectedDate: '',
-        reason: ''
-      }));
-
-      const p = {
-        id: uid(),
-        dept: dept === '高二企' ? '高二企' : '高一企',
-        group: (group || '').trim(),
-        am: (am || '').trim(),
-        pm: (pm || '').trim(),
-        name: (name || '').trim(),
-        status: '已得標（執行中）',
-        signing: {
-          owner: { status: 'incomplete', locked: false, expectedDate: '', reason: '' },
-          vendors
-        },
-        netReview: {
-          items: defaultNetReviewItems()
-        },
-        progress: {
-          caseType: '一般ICT',
-          caseItems: defaultCaseTypeItems('一般ICT'),
-          contractDeadline: '',
-          tasks: [
-            { id: uid(), name: 'Kick-off 與細部設計', start: '2026-12-20', end: '2027-01-10', percent: 30 },
-            { id: uid(), name: '設備採購與進場施工', start: '2027-01-11', end: '2027-02-28', percent: 0 }
-          ]
-        },
-        acceptance: {
-          owner: defaultOwnerAcceptanceItems(),
-          vendorMap: {}
-        },
-        invoice: {
-          date: '',
-          done: false
-        },
-        prepaidConvert: {
-          status: 'incomplete',
-          convertDate: ''
-        }
-      };
-      ensureVendorAcceptanceMap(p);
-      return p;
-    }
-
-    function seedData() {
-      const p1 = createProject('高一企', '公部門股', '王小明', '陳建宏', '115年度高雄智慧交控暨 AI 攝影機建置案', ['台達網通(系統整合)', '港都光電_工程']);
-      p1.signing.owner = { status: 'complete', locked: true, expectedDate: '', reason: '' };
-      p1.signing.vendors[0].status = 'complete';
-      p1.signing.vendors[0].locked = true;
-      p1.signing.vendors[1].expectedDate = '2026-12-28';
-      p1.signing.vendors[1].reason = '待廠商回簽用印正本';
-      p1.netReview.items[0].status = 'complete';
-      p1.netReview.items[1].status = 'complete';
-      p1.progress.contractDeadline = '2027-03-31';
-      p1.progress.tasks = [
-        { id: uid(), name: '需求訪談與點位勘查', start: '2026-12-01', end: '2026-12-20', percent: 100 },
-        { id: uid(), name: '攝影機與光纖佈建', start: '2026-12-21', end: '2027-02-15', percent: 45 },
-        { id: uid(), name: '系統整合測試與試運轉', start: '2027-02-16', end: '2027-03-25', percent: 0 }
-      ];
-
-      const p2 = createProject('高一企', '企業金融股', '林雅婷', '張家豪', '某科技園區 Wi-Fi 6 與資安防護維運標案', ['智邦科技股份有限公司']);
-      p2.signing.owner = { status: 'complete', locked: true, expectedDate: '', reason: '' };
-      p2.signing.vendors[0].status = 'complete';
-      p2.signing.vendors[0].locked = true;
-      p2.netReview.items.forEach(i => i.status = 'complete');
-      p2.progress.contractDeadline = '2027-06-30';
-
-      const p3 = createProject('高二企', '能源與光電股', '吳宗憲', '黃淑芬', '南區工業廠房太陽光電建置與 EMS 整合案', ['太陽能工程\n案號A', '南區電機行']);
-      p3.progress.caseType = '太陽光電案';
-      p3.progress.caseItems = defaultCaseTypeItems('太陽光電案');
-      p3.progress.contractDeadline = '2027-05-15';
-      p3.progress.tasks = [
-        { id: uid(), name: 'PV/INV下單', start: '2026-12-15', end: '2027-01-10', percent: 60 },
-        { id: uid(), name: '台電併聯審查', start: '2027-01-11', end: '2027-02-20', percent: 0 },
-        { id: uid(), name: '廠商施工', start: '2027-02-21', end: '2027-04-30', percent: 0 }
-      ];
-
-      return [p1, p2, p3];
-    }
-
-    // --- 雲端 / 本機儲存 ---
-    function projectsCollectionRef() {
-      return collection(db, 'artifacts', appId, 'public', 'data', 'projects');
-    }
-    function projectDocRef(id) {
-      return doc(db, 'artifacts', appId, 'public', 'data', 'projects', id);
-    }
-    function saveLocal() {
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state.projects));
-      } catch (e) {
-        console.warn('localStorage save failed', e);
-      }
-    }
-    function loadLocal() {
-      try {
-        const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) return parsed;
-        }
-      } catch (e) {
-        console.warn('localStorage load failed', e);
-      }
-      return null;
-    }
-
-    async function saveProjectToCloud(p) {
-      saveLocal();
-      if (!db || !currentUser || !p || !p.id) return;
-      updateSyncBadge('syncing', '儲存中...');
-      try {
-        await setDoc(projectDocRef(p.id), p);
-        updateSyncBadge('online', '雲端即時同步');
-      } catch (err) {
-        updateSyncBadge('error', '儲存失敗');
-        showToast('雲端儲存失敗：' + err.message);
-      }
-    }
-
-    async function deleteProjectFromCloud(id) {
-      saveLocal();
-      if (!db || !currentUser || !id) return;
-      updateSyncBadge('syncing', '刪除中...');
-      try {
-        await deleteDoc(projectDocRef(id));
-        updateSyncBadge('online', '雲端即時同步');
-      } catch (err) {
-        updateSyncBadge('error', '刪除失敗');
-        showToast('雲端刪除失敗：' + err.message);
-      }
-    }
-
-    async function replaceAllProjectsInCloud(newProjects) {
-      saveLocal();
-      if (!db || !currentUser) return;
-      updateSyncBadge('syncing', '批次同步中...');
-      try {
-        const batch = writeBatch(db);
-        state.projects.forEach(p => batch.delete(projectDocRef(p.id)));
-        newProjects.forEach(p => batch.set(projectDocRef(p.id), p));
-        await batch.commit();
-        updateSyncBadge('online', '雲端即時同步');
-      } catch (err) {
-        updateSyncBadge('error', '同步失敗');
-        showToast('雲端批次同步失敗：' + err.message);
-      }
-    }
-
-    async function batchAddProjectsToCloud(newProjects) {
-      saveLocal();
-      if (!db || !currentUser) return;
-      updateSyncBadge('syncing', '匯入中...');
-      try {
-        const batch = writeBatch(db);
-        newProjects.forEach(p => batch.set(projectDocRef(p.id), p));
-        await batch.commit();
-        updateSyncBadge('online', '雲端即時同步');
-      } catch (err) {
-        updateSyncBadge('error', '匯入失敗');
-        showToast('雲端匯入失敗：' + err.message);
-      }
-    }
-
-    function saveState() {
-      const p = getCurrentProject();
-      if (p) saveProjectToCloud(p);
-      else saveLocal();
-    }
-
+    let authMode = 'login';
+// ... existing code ... -->
     async function initCloudAndLoad() {
+      const domainLabel = document.getElementById('allowedDomainLabel');
+      if (domainLabel) domainLabel.textContent = ALLOWED_DOMAIN;
+
       if (!firebaseConfig) {
         updateSyncBadge('local', '本機預覽模式');
         const cached = loadLocal();
@@ -709,53 +397,27 @@
         auth = getAuth(app);
         db = getFirestore(app);
 
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          const cred = await signInWithCustomToken(auth, __initial_auth_token);
-          currentUser = cred.user;
-        } else {
-          const cred = await signInAnonymously(auth);
-          currentUser = cred.user;
-        }
-
-        if (!currentUser) {
-          updateSyncBadge('local', '本機預覽模式');
-          state.projects = loadLocal() || seedData();
-          state.projects.forEach(ensureVendorAcceptanceMap);
-          ensureValidSelection();
-          renderAll();
-          return;
-        }
-
-        let isFirstSnapshot = true;
-        unsubscribeProjects = onSnapshot(
-          projectsCollectionRef(),
-          async (snapshot) => {
-            const list = [];
-            snapshot.forEach(docSnap => {
-              const data = docSnap.data();
-              if (data && data.id) list.push(data);
-            });
-
-            if (isFirstSnapshot && list.length === 0) {
-              isFirstSnapshot = false;
-              const initial = seedData();
-              await batchAddProjectsToCloud(initial);
-              return;
-            }
-            isFirstSnapshot = false;
-
-            list.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-Hant'));
-            list.forEach(ensureVendorAcceptanceMap);
-            state.projects = list;
-            ensureValidSelection();
-            renderAll();
-            updateSyncBadge('online', '雲端即時同步');
-          },
-          (err) => {
-            updateSyncBadge('local', '連線中斷');
-            showToast('雲端同步錯誤：' + err.message);
+        onAuthStateChanged(auth, (user) => {
+          currentUser = user;
+          if (!user) {
+            if (unsubscribeProjects) { unsubscribeProjects(); unsubscribeProjects = null; }
+            showAuthModal();
+            updateSyncBadge('local', '尚未登入');
+            return;
           }
-        );
+
+          // 雙重檢查網域
+          if (user.email && !user.email.toLowerCase().endsWith(ALLOWED_DOMAIN.toLowerCase())) {
+            signOut(auth);
+            showAuthError(`僅限使用 ${ALLOWED_DOMAIN} 公司信箱登入！`);
+            showAuthModal();
+            return;
+          }
+
+          hideAuthModal();
+          updateSyncBadge('syncing', '載入雲端資料...');
+          startProjectsListener();
+        });
       } catch (err) {
         updateSyncBadge('local', '本機預覽模式');
         state.projects = loadLocal() || seedData();
@@ -765,1172 +427,134 @@
       }
     }
 
-    // --- 查詢與篩選 ---
-    function getDeptProjects(dept = state.currentDept) {
-      return state.projects.filter(p => p.dept === dept);
-    }
-
-    function getFilteredProjects() {
-      return getDeptProjects().filter(p => {
-        if (state.filterGroup && p.group !== state.filterGroup) return false;
-        if (state.filterAM && p.am !== state.filterAM) return false;
-        if (state.filterPM && p.pm !== state.filterPM) return false;
-        return true;
-      });
-    }
-
-    function getCurrentProject() {
-      return state.projects.find(p => p.id === state.currentProjectId) || null;
-    }
-
-    function ensureValidSelection() {
-      const list = getFilteredProjects();
-      if (list.length === 0) {
-        state.currentProjectId = null;
-        state.activeSigningVendorId = null;
-        state.activeAcceptVendorId = null;
-      } else if (!list.some(p => p.id === state.currentProjectId)) {
-        state.currentProjectId = list[0].id;
-      }
-      const p = getCurrentProject();
-      if (p) {
-        ensureVendorAcceptanceMap(p);
-        const vendors = p.signing?.vendors || [];
-        if (vendors.length > 0) {
-          if (!vendors.some(v => v.id === state.activeSigningVendorId)) state.activeSigningVendorId = vendors[0].id;
-          if (!vendors.some(v => v.id === state.activeAcceptVendorId)) state.activeAcceptVendorId = vendors[0].id;
-        } else {
-          state.activeSigningVendorId = null;
-          state.activeAcceptVendorId = null;
-        }
-      }
-    }
-
-    function switchDept(dept) {
-      state.currentDept = dept;
-      state.filterGroup = '';
-      state.filterAM = '';
-      state.filterPM = '';
-      ensureValidSelection();
-      renderAll();
-    }
-
-    function onFilterChange(type, value) {
-      if (type === 'group') {
-        state.filterGroup = value;
-        state.filterAM = '';
-        state.filterPM = '';
-      } else if (type === 'am') {
-        state.filterAM = value;
-        state.filterPM = '';
-      } else if (type === 'pm') {
-        state.filterPM = value;
-      }
-      ensureValidSelection();
-      renderAll();
-    }
-
-    function resetFilters() {
-      state.filterGroup = '';
-      state.filterAM = '';
-      state.filterPM = '';
-      ensureValidSelection();
-      renderAll();
-    }
-
-    function selectProject(id) {
-      state.currentProjectId = id;
-      const p = getCurrentProject();
-      if (p) {
-        state.filterGroup = p.group || '';
-        state.filterAM = p.am || '';
-        state.filterPM = p.pm || '';
-      }
-      ensureValidSelection();
-      renderAll();
-    }
-
-    function selectStage(key) {
-      state.currentStageKey = key;
-      renderTimeline();
-      renderStageDetail();
-    }
-
-    function selectSigningVendorTab(vid) {
-      state.activeSigningVendorId = vid;
-      renderStageDetail();
-    }
-
-    function selectAcceptVendorTab(vid) {
-      state.activeAcceptVendorId = vid;
-      renderStageDetail();
-    }
-
-    // --- 狀態計算 ---
-    const STAGES = [
-      { key: 'signing', label: '簽約回報', sub: '業主 / 廠商鎖定' },
-      { key: 'netReview', label: '總淨額審查', sub: '7 項總額法指標' },
-      { key: 'progress', label: '工程進度', sub: '案別 / 工進 / 甘特圖' },
-      { key: 'acceptance', label: '驗收', sub: '業主 / 廠商驗收' },
-      { key: 'invoice', label: '開立發票', sub: '發票日期' },
-      { key: 'prepaidConvert', label: '預收轉營收', sub: '轉營收日期' }
-    ];
-
-    function getStageStatus(p, key) {
-      if (key === 'signing') {
-        const ownerDone = p.signing.owner.locked || p.signing.owner.status === 'complete';
-        const vendors = p.signing.vendors || [];
-        const allVendorsDone = vendors.length > 0 && vendors.every(v => v.locked || v.status === 'complete');
-        if (ownerDone && allVendorsDone) return 'complete';
-        const hasInfo = (!ownerDone && (p.signing.owner.expectedDate || p.signing.owner.reason)) ||
-          vendors.some(v => !(v.locked || v.status === 'complete') && (v.expectedDate || v.reason));
-        if (ownerDone || vendors.some(v => v.locked || v.status === 'complete') || hasInfo) return 'warning';
-        return 'active';
-      }
-      if (key === 'netReview') {
-        const items = p.netReview.items || [];
-        const doneCount = items.filter(i => i.status === 'complete').length;
-        if (items.length > 0 && doneCount === items.length) return 'complete';
-        if (doneCount > 0) return 'active';
-        return 'pending';
-      }
-      if (key === 'progress') {
-        const tasks = p.progress.tasks || [];
-        if (tasks.length === 0) return 'pending';
-        const avg = tasks.reduce((s, t) => s + Number(t.percent || 0), 0) / tasks.length;
-        if (avg >= 100) return 'complete';
-        if (avg > 0 || p.progress.contractDeadline) return 'active';
-        return 'pending';
-      }
-      if (key === 'acceptance') {
-        ensureVendorAcceptanceMap(p);
-        const ownerItems = p.acceptance.owner || [];
-        const ownerDone = ownerItems.length > 0 && ownerItems.every(i => i.status === 'complete');
-        const vendors = p.signing.vendors || [];
-        const allVendorItems = vendors.flatMap(v => p.acceptance.vendorMap[v.id] || []);
-        const vendorDone = allVendorItems.length === 0 || allVendorItems.every(i => i.status === 'complete');
-        if (ownerDone && vendorDone) return 'complete';
-        const anyDone = ownerItems.some(i => i.status === 'complete') || allVendorItems.some(i => i.status === 'complete');
-        return anyDone ? 'active' : 'pending';
-      }
-      if (key === 'invoice') {
-        if (p.invoice.done) return 'complete';
-        if (p.invoice.date) return 'active';
-        return 'pending';
-      }
-      if (key === 'prepaidConvert') {
-        if (p.prepaidConvert.status === 'complete') return 'complete';
-        if (p.prepaidConvert.convertDate) return 'active';
-        return 'pending';
-      }
-      return 'pending';
-    }
-
-    function calcProjectCompletion(p) {
-      const done = STAGES.filter(s => getStageStatus(p, s.key) === 'complete').length;
-      return { done, total: STAGES.length, pct: Math.round((done / STAGES.length) * 100) };
-    }
-
-    // --- 主渲染 ---
-    function renderAll() {
-      ['高一企', '高二企'].forEach(d => {
-        const btn = document.getElementById('tab-' + d);
-        if (!btn) return;
-        btn.className = d === state.currentDept
-          ? 'px-5 py-2 rounded-lg text-sm font-semibold transition bg-slate-900 text-white shadow-sm'
-          : 'px-5 py-2 rounded-lg text-sm font-semibold transition text-slate-600 hover:bg-slate-100';
-      });
-
-      document.getElementById('currentDeptLabel').textContent = state.currentDept;
-
-      const deptList = getDeptProjects();
-      const filteredList = getFilteredProjects();
-
-      // 統計卡片
-      let completedProjects = 0;
-      let warningProjects = 0;
-      deptList.forEach(p => {
-        const c = calcProjectCompletion(p);
-        if (c.done === c.total) completedProjects++;
-        if (STAGES.some(s => getStageStatus(p, s.key) === 'warning')) warningProjects++;
-      });
-
-      document.getElementById('deptStats').innerHTML = `
-        <div class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 shadow-sm">
-          <div class="text-xs text-slate-500">專標案總數</div>
-          <div class="text-xl font-bold text-slate-800">${deptList.length}</div>
-        </div>
-        <div class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 shadow-sm">
-          <div class="text-xs text-slate-500">待補件／未完成</div>
-          <div class="text-xl font-bold text-amber-600">${warningProjects}</div>
-        </div>
-        <div class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 shadow-sm">
-          <div class="text-xs text-slate-500">全節點完成</div>
-          <div class="text-xl font-bold text-emerald-600">${completedProjects}</div>
-        </div>
-      `;
-
-      // 連動下拉選單：市場股別 → AM → PM
-      const uniqueGroups = [...new Set(deptList.map(p => p.group).filter(Boolean))];
-      const groupEl = document.getElementById('filterGroup');
-      groupEl.innerHTML = `<option value="">全部市場股別</option>` +
-        uniqueGroups.map(g => `<option value="${escapeAttr(g)}" ${g === state.filterGroup ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('');
-
-      const listAfterGroup = state.filterGroup ? deptList.filter(p => p.group === state.filterGroup) : deptList;
-      const uniqueAMs = [...new Set(listAfterGroup.map(p => p.am).filter(Boolean))];
-      const amEl = document.getElementById('filterAM');
-      amEl.innerHTML = `<option value="">全部 AM</option>` +
-        uniqueAMs.map(a => `<option value="${escapeAttr(a)}" ${a === state.filterAM ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('');
-
-      const listAfterAM = state.filterAM ? listAfterGroup.filter(p => p.am === state.filterAM) : listAfterGroup;
-      const uniquePMs = [...new Set(listAfterAM.map(p => p.pm).filter(Boolean))];
-      const pmEl = document.getElementById('filterPM');
-      pmEl.innerHTML = `<option value="">全部 PM</option>` +
-        uniquePMs.map(pm => `<option value="${escapeAttr(pm)}" ${pm === state.filterPM ? 'selected' : ''}>${escapeHtml(pm)}</option>`).join('');
-
-      const selectEl = document.getElementById('projectSelect');
-      selectEl.innerHTML = filteredList.map(p => {
-        const c = calcProjectCompletion(p);
-        return `<option value="${p.id}" ${p.id === state.currentProjectId ? 'selected' : ''}>${escapeHtml(p.name)}（${c.pct}%）</option>`;
-      }).join('');
-
-      const p = getCurrentProject();
-      const summaryEl = document.getElementById('projectSummaryArea');
-      const timelineSec = document.getElementById('timelineSection');
-      const detailSec = document.getElementById('stageDetailSection');
-      const emptyEl = document.getElementById('emptyState');
-
-      if (!p) {
-        selectEl.innerHTML = `<option value="">（無符合之專標案）</option>`;
-        summaryEl.innerHTML = '';
-        timelineSec.classList.add('hidden');
-        detailSec.classList.add('hidden');
-        emptyEl.classList.remove('hidden');
-        document.getElementById('emptyDeptName').textContent = state.currentDept;
-        return;
-      }
-
-      emptyEl.classList.add('hidden');
-      timelineSec.classList.remove('hidden');
-      detailSec.classList.remove('hidden');
-
-      const comp = calcProjectCompletion(p);
-      summaryEl.innerHTML = `
-        <div class="flex items-center justify-between text-xs mb-1.5">
-          <span class="font-semibold text-slate-600">整體檢核完成度</span>
-          <span class="font-bold text-sky-700">${comp.done} / ${comp.total} 節點（${comp.pct}%）</span>
-        </div>
-        <div class="w-full h-3 bg-slate-200 rounded-full overflow-hidden">
-          <div class="h-full bg-gradient-to-r from-sky-500 to-emerald-500 rounded-full transition-all duration-300" style="width:${comp.pct}%"></div>
-        </div>
-      `;
-
-      renderTimeline();
-      renderStageDetail();
-    }
-
-    function renderTimeline() {
-      const p = getCurrentProject();
-      if (!p) return;
-      const container = document.getElementById('timelineContainer');
-
-      let lastCompletedIdx = 0;
-      STAGES.forEach((s, idx) => {
-        if (getStageStatus(p, s.key) === 'complete') lastCompletedIdx = idx;
-      });
-      const progressPct = STAGES.length > 1 ? (lastCompletedIdx / (STAGES.length - 1)) * 100 : 0;
-
-      const nodesHtml = STAGES.map((s, idx) => {
-        const st = getStageStatus(p, s.key);
-        const isSelected = state.currentStageKey === s.key;
-        let dotClass = 'bg-slate-300 text-slate-600 border-white';
-        if (st === 'complete') dotClass = 'bg-emerald-500 text-white border-emerald-100';
-        else if (st === 'warning') dotClass = 'bg-amber-500 text-white border-amber-100';
-        else if (st === 'active') dotClass = 'bg-sky-500 text-white border-sky-100';
-
-        const ringClass = isSelected ? 'ring-4 ring-sky-200 scale-110' : 'hover:scale-105';
-        const textClass = isSelected ? 'text-sky-700 font-bold' : 'text-slate-700 font-semibold';
-
-        return `
-          <button type="button" onclick="selectStage('${s.key}')" class="node-btn relative z-10 flex flex-col items-center flex-1 cursor-pointer">
-            <div class="w-11 h-11 rounded-full border-4 flex items-center justify-center text-sm font-bold shadow-sm transition-all ${dotClass} ${ringClass}">
-              ${st === 'complete' ? '✓' : (idx + 1)}
-            </div>
-            <div class="mt-2.5 text-sm ${textClass} transition">${s.label}</div>
-            <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(s.sub)}</div>
-          </button>
-        `;
-      }).join('');
-
-      container.innerHTML = `
-        <div class="timeline-line" style="left: 8%; right: 8%;"></div>
-        <div class="timeline-progress" style="left: 8%; width: ${progressPct * 0.84}%;"></div>
-        <div class="flex items-start justify-between relative">
-          ${nodesHtml}
-        </div>
-      `;
-    }
-
-    function renderStageDetail() {
-      const p = getCurrentProject();
-      if (!p) return;
-      const el = document.getElementById('stageDetailSection');
-      const k = state.currentStageKey;
-      if (k === 'signing') el.innerHTML = renderSigningHtml(p);
-      else if (k === 'netReview') el.innerHTML = renderNetReviewHtml(p);
-      else if (k === 'progress') el.innerHTML = renderProgressHtml(p);
-      else if (k === 'acceptance') el.innerHTML = renderAcceptanceHtml(p);
-      else if (k === 'invoice') el.innerHTML = renderInvoiceHtml(p);
-      else if (k === 'prepaidConvert') el.innerHTML = renderPrepaidHtml(p);
-    }
-
-    // 1. 簽約回報（業主 + 廠商小分頁）
-    function renderSigningHtml(p) {
-      const owner = p.signing.owner;
-      const ownerDone = owner.locked || owner.status === 'complete';
-      const vendors = p.signing.vendors || [];
-      if (vendors.length > 0 && !vendors.some(v => v.id === state.activeSigningVendorId)) {
-        state.activeSigningVendorId = vendors[0].id;
-      }
-      const activeVendor = vendors.find(v => v.id === state.activeSigningVendorId) || null;
-
-      const tabsHtml = vendors.map(v => {
-        const vDone = v.locked || v.status === 'complete';
-        const isActive = v.id === state.activeSigningVendorId;
-        return `
-          <button type="button" onclick="selectSigningVendorTab('${v.id}')" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 ${isActive ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">
-            <span class="w-2 h-2 rounded-full ${vDone ? 'bg-emerald-400' : 'bg-amber-400'}"></span>
-            ${escapeHtml(v.vendorName)}
-          </button>
-        `;
-      }).join('');
-
-      const activeVendorHtml = activeVendor ? (() => {
-        const v = activeVendor;
-        const vDone = v.locked || v.status === 'complete';
-        return `
-          <div class="border ${vDone ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-slate-50/60'} rounded-xl p-4 space-y-3 transition">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3 flex-wrap">
-                <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
-                  <button onclick="updateVendor('${v.id}', 'status', 'incomplete')" class="px-3 py-1.5 text-xs font-semibold transition ${!vDone ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
-                  <button onclick="updateVendor('${v.id}', 'status', 'complete')" class="px-3 py-1.5 text-xs font-semibold transition ${vDone ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
-                </div>
-                <input type="text" value="${escapeAttr(v.vendorName)}" onchange="updateVendor('${v.id}', 'vendorName', this.value)" placeholder="廠商名稱" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-medium w-44 focus:ring-2 focus:ring-sky-500" ${vDone ? 'disabled' : ''} />
-              </div>
-              <div class="flex items-center gap-2.5 flex-wrap">
-                <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer text-xs font-semibold transition ${vDone ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'}">
-                  <input type="checkbox" ${vDone ? 'checked' : ''} onchange="toggleVendorLock('${v.id}', this.checked)" class="w-4 h-4 accent-emerald-600" />
-                  <span>${vDone ? '🔒 已完成鎖定' : '勾選已完成鎖定'}</span>
-                </label>
-                <button onclick="removeVendor('${v.id}')" class="px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 text-xs font-medium">刪除此廠商</button>
-              </div>
-            </div>
-            ${!vDone ? `
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-amber-200/70">
-                <div>
-                  <label class="block text-xs font-semibold text-amber-800 mb-1">預計完成日期</label>
-                  <input type="date" value="${escapeAttr(v.expectedDate)}" onchange="updateVendor('${v.id}', 'expectedDate', this.value)" class="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-sm" />
-                </div>
-                <div class="sm:col-span-2">
-                  <label class="block text-xs font-semibold text-amber-800 mb-1">未完成原因說明</label>
-                  <input type="text" value="${escapeAttr(v.reason)}" onchange="updateVendor('${v.id}', 'reason', this.value)" placeholder="請填寫尚未完成原因..." class="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm" />
-                </div>
-              </div>
-            ` : ''}
-          </div>
-        `;
-      })() : '<p class="text-sm text-slate-400 py-3">尚無廠商資料，請點擊右上方「新增廠商」。</p>';
-
-      return `
-        <div class="space-y-6">
-          <div>
-            <h3 class="text-lg font-bold text-slate-800">簽約回報</h3>
-            <p class="text-xs text-slate-500">無須上傳契約書檔案，勾選「已完成鎖定」即視為完成；廠商小分頁會自動同步至「驗收 → 專案廠商驗收」。</p>
-          </div>
-
-          <div class="border ${ownerDone ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-white'} rounded-xl p-4 space-y-3 transition">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3 flex-wrap">
-                <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
-                  <button onclick="updateOwner('status', 'incomplete')" class="px-3 py-1.5 text-xs font-semibold transition ${!ownerDone ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
-                  <button onclick="updateOwner('status', 'complete')" class="px-3 py-1.5 text-xs font-semibold transition ${ownerDone ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
-                </div>
-                <span class="font-bold text-slate-800 text-sm">專案業主契約書</span>
-              </div>
-              <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer text-xs font-semibold transition ${ownerDone ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'}">
-                <input type="checkbox" ${ownerDone ? 'checked' : ''} onchange="toggleOwnerLock(this.checked)" class="w-4 h-4 accent-emerald-600" />
-                <span>${ownerDone ? '🔒 已完成鎖定' : '勾選已完成鎖定'}</span>
-              </label>
-            </div>
-            ${!ownerDone ? `
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-amber-200/70">
-                <div>
-                  <label class="block text-xs font-semibold text-amber-800 mb-1">預計完成日期</label>
-                  <input type="date" value="${escapeAttr(owner.expectedDate)}" onchange="updateOwner('expectedDate', this.value)" class="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-sm" />
-                </div>
-                <div class="sm:col-span-2">
-                  <label class="block text-xs font-semibold text-amber-800 mb-1">未完成原因說明</label>
-                  <input type="text" value="${escapeAttr(owner.reason)}" onchange="updateOwner('reason', this.value)" placeholder="請填寫尚未完成原因..." class="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm" />
-                </div>
-              </div>
-            ` : ''}
-          </div>
-
-          <div class="space-y-3">
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <h4 class="text-sm font-bold text-slate-700">專案廠商契約書（小分頁）</h4>
-              <button onclick="addVendor()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium transition">
-                ＋ 新增廠商
-              </button>
-            </div>
-            <div class="flex items-center gap-2 flex-wrap">${tabsHtml}</div>
-            ${activeVendorHtml}
-          </div>
-        </div>
-      `;
-    }
-
-    // 2. 總淨額審查（7 大項總額法評估指標）
-    function renderNetReviewHtml(p) {
-      const items = p.netReview.items || [];
-      const totalScore = items.reduce((sum, i) => sum + (i.status === 'complete' ? Number(i.score || 0) : 0), 0);
-      const rowsHtml = items.map((item, idx) => `
-        <tr class="border-b border-slate-200 align-top ${item.status === 'complete' ? 'bg-emerald-50/30' : 'bg-white'}">
-          <td class="p-3 whitespace-nowrap">
-            <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
-              <button onclick="setNetStatus('${item.id}', 'incomplete')" class="px-2.5 py-1 text-xs font-semibold transition ${item.status !== 'complete' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
-              <button onclick="setNetStatus('${item.id}', 'complete')" class="px-2.5 py-1 text-xs font-semibold transition ${item.status === 'complete' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
-            </div>
-          </td>
-          <td class="p-3 text-sm font-semibold text-slate-800 min-w-[200px]">
-            ${idx + 1}. ${escapeHtml(item.indicator)}
-          </td>
-          <td class="p-3 text-xs text-slate-600 whitespace-pre-line leading-relaxed min-w-[280px]">
-            ${escapeHtml(item.reference)}
-          </td>
-          <td class="p-3 min-w-[180px]">
-            <textarea rows="3" onchange="updateNetNote('${item.id}', this.value)" placeholder="填寫備註或佐證說明..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:ring-2 focus:ring-sky-500">${escapeHtml(item.note)}</textarea>
-          </td>
-        </tr>
-      `).join('');
-
-      return `
-        <div class="space-y-4">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h3 class="text-lg font-bold text-slate-800">總淨額審查（總額法評估指標）</h3>
-              <p class="text-xs text-slate-500">符合狀況描述請務必說明並註記佐證資料相符之處，得分 80 分以上為總額法。</p>
-            </div>
-            <div class="px-3.5 py-2 rounded-xl border ${totalScore >= 80 ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-700'} text-xs font-bold self-start sm:self-auto">
-              目前累計得分：${totalScore} 分（${totalScore >= 80 ? '符合總額法' : '未達 80 分門檻'}）
-            </div>
-          </div>
-          <div class="overflow-x-auto rounded-xl border border-slate-200">
-            <table class="w-full text-left border-collapse">
-              <thead>
-                <tr class="bg-slate-100 text-slate-700 text-xs font-bold border-b border-slate-200">
-                  <th class="p-3 w-32">檢核狀態</th>
-                  <th class="p-3 w-1/4">總額法評估指標</th>
-                  <th class="p-3 w-2/5">佐證資料參考項目</th>
-                  <th class="p-3 w-1/5">備註</th>
-                </tr>
-              </thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    }
-
-    // 3. 工程進度（一般 ICT / 太陽光電案 + 太陽光電快捷工進 + 甘特圖）
-    function renderProgressHtml(p) {
-      const caseType = p.progress.caseType || '一般ICT';
-      const solarBtnsHtml = caseType === '太陽光電案' ? `
-        <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-          <div class="text-xs font-bold text-amber-800">太陽光電案｜快速新增工進項目</div>
-          <div class="flex flex-wrap gap-2">
-            ${SOLAR_PROGRESS_TEMPLATES.map(name => `
-              <button type="button" onclick="addTask('${escapeAttr(name)}')" class="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 text-xs font-semibold transition">
-                ＋ ${escapeHtml(name)}
-              </button>
-            `).join('')}
-          </div>
-        </div>
-      ` : '';
-
-      const caseItemsHtml = (p.progress.caseItems || []).map(item => `
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center p-2.5 rounded-xl border border-slate-200 bg-slate-50/50">
-          <div class="md:col-span-5 flex items-center gap-2">
-            <input type="checkbox" ${item.done ? 'checked' : ''} onchange="toggleCaseItem('${item.id}', this.checked)" class="w-4 h-4 rounded text-emerald-600" />
-            <span class="text-xs font-medium ${item.done ? 'text-slate-400 line-through' : 'text-slate-800'}">${escapeHtml(item.doc)}</span>
-          </div>
-          <div class="md:col-span-3">
-            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-200 text-slate-700">${escapeHtml(item.unit)}</span>
-          </div>
-          <div class="md:col-span-4">
-            <input type="text" value="${escapeAttr(item.note)}" onchange="updateCaseItemNote('${item.id}', this.value)" placeholder="備註" class="w-full px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-        </div>
-      `).join('');
-
-      const tasksHtml = (p.progress.tasks || []).map(t => `
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center p-3 rounded-xl border border-slate-200 bg-slate-50/60">
-          <div class="md:col-span-4">
-            <input type="text" value="${escapeAttr(t.name)}" onchange="updateTask('${t.id}', 'name', this.value)" placeholder="重要工進項目名稱" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-sm" />
-          </div>
-          <div class="md:col-span-2">
-            <input type="date" value="${escapeAttr(t.start)}" onchange="updateTask('${t.id}', 'start', this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div class="md:col-span-2">
-            <input type="date" value="${escapeAttr(t.end)}" onchange="updateTask('${t.id}', 'end', this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div class="md:col-span-3 flex items-center gap-2">
-            <input type="range" min="0" max="100" value="${t.percent || 0}" oninput="updateTask('${t.id}', 'percent', Number(this.value)); this.nextElementSibling.textContent = this.value + '%'" class="flex-1 accent-sky-600" />
-            <span class="text-xs font-bold text-slate-700 w-9 text-right">${t.percent || 0}%</span>
-          </div>
-          <div class="md:col-span-1 text-right">
-            <button onclick="removeTask('${t.id}')" class="text-xs text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg">刪除</button>
-          </div>
-        </div>
-      `).join('');
-
-      return `
-        <div class="space-y-5">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 class="text-lg font-bold text-slate-800">工程進度</h3>
-              <p class="text-xs text-slate-500">管理案件類型、業主履約期限與重要工進時程，並可一鍵產出甘特圖</p>
-            </div>
-            <div class="flex items-center gap-2 flex-wrap">
-              <div class="inline-flex rounded-xl border border-slate-300 bg-slate-100 p-1">
-                <button onclick="updateCaseType('一般ICT')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${caseType === '一般ICT' ? 'bg-white text-sky-700 shadow-sm' : 'text-slate-600'}">一般 ICT</button>
-                <button onclick="updateCaseType('太陽光電案')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${caseType === '太陽光電案' ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-600'}">太陽光電案</button>
-              </div>
-              <button onclick="openGanttModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-sm transition">
-                📊 產出甘特圖
-              </button>
-            </div>
-          </div>
-
-          <div class="max-w-xs">
-            <label class="block text-xs font-semibold text-slate-600 mb-1">業主履約期限</label>
-            <input type="date" value="${escapeAttr(p.progress.contractDeadline)}" onchange="updateDeadline(this.value)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium bg-white" />
-          </div>
-
-          <div class="space-y-2">
-            <h4 class="text-sm font-bold text-slate-700">${escapeHtml(caseType)}｜檢核文件清單</h4>
-            ${caseItemsHtml}
-          </div>
-
-          ${solarBtnsHtml}
-
-          <div class="space-y-2.5">
-            <div class="flex items-center justify-between">
-              <h4 class="text-sm font-bold text-slate-700">重要工進與時程</h4>
-              <button onclick="addTask()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium">
-                ＋ 新增工進
-              </button>
-            </div>
-            <div class="hidden md:grid grid-cols-12 gap-2 px-3 text-[11px] font-semibold text-slate-400">
-              <div class="col-span-4">工進項目</div>
-              <div class="col-span-2">開始日期</div>
-              <div class="col-span-2">預計完成</div>
-              <div class="col-span-3">進度 (%)</div>
-              <div class="col-span-1"></div>
-            </div>
-            ${tasksHtml}
-          </div>
-        </div>
-      `;
-    }
-
-    // 4. 驗收（業主驗收 + 同步簽約回報的專案廠商驗收小分頁）
-    function renderAcceptanceHtml(p) {
-      ensureVendorAcceptanceMap(p);
-      const ownerItemsHtml = (p.acceptance.owner || []).map(item => `
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center p-3 rounded-xl border border-slate-200 bg-slate-50/50">
-          <div class="md:col-span-3">
-            ${item.type === 'defect' ? `
-              <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
-                <button onclick="updateAcceptItem('owner', null, '${item.id}', 'hasDefect', '無'); updateAcceptItem('owner', null, '${item.id}', 'status', 'complete');" class="px-3 py-1 text-xs font-semibold transition ${item.hasDefect !== '有' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">無</button>
-                <button onclick="updateAcceptItem('owner', null, '${item.id}', 'hasDefect', '有'); updateAcceptItem('owner', null, '${item.id}', 'status', 'incomplete');" class="px-3 py-1 text-xs font-semibold transition ${item.hasDefect === '有' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">有</button>
-              </div>
-            ` : `
-              <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
-                <button onclick="updateAcceptItem('owner', null, '${item.id}', 'status', 'incomplete')" class="px-2.5 py-1 text-xs font-semibold transition ${item.status !== 'complete' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
-                <button onclick="updateAcceptItem('owner', null, '${item.id}', 'status', 'complete')" class="px-2.5 py-1 text-xs font-semibold transition ${item.status === 'complete' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
-              </div>
-            `}
-          </div>
-          <div class="md:col-span-5">
-            <input type="text" value="${escapeAttr(item.label)}" onchange="updateAcceptItem('owner', null, '${item.id}', 'label', this.value)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-medium" />
-          </div>
-          <div class="md:col-span-3">
-            <input type="date" value="${escapeAttr(item.expectedDate)}" onchange="updateAcceptItem('owner', null, '${item.id}', 'expectedDate', this.value)" title="預計完成日期" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div class="md:col-span-1 text-right">
-            <button onclick="removeAcceptItem('owner', null, '${item.id}')" class="text-xs text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg">刪除</button>
-          </div>
-        </div>
-      `).join('');
-
-      const vendors = p.signing.vendors || [];
-      if (vendors.length > 0 && !vendors.some(v => v.id === state.activeAcceptVendorId)) {
-        state.activeAcceptVendorId = vendors[0].id;
-      }
-      const activeVendor = vendors.find(v => v.id === state.activeAcceptVendorId) || null;
-
-      const vendorTabsHtml = vendors.map(v => {
-        const items = p.acceptance.vendorMap[v.id] || [];
-        const allDone = items.length > 0 && items.every(i => i.status === 'complete');
-        const isActive = v.id === state.activeAcceptVendorId;
-        return `
-          <button type="button" onclick="selectAcceptVendorTab('${v.id}')" class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 ${isActive ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">
-            <span class="w-2 h-2 rounded-full ${allDone ? 'bg-emerald-400' : 'bg-amber-400'}"></span>
-            ${escapeHtml(v.vendorName)}
-          </button>
-        `;
-      }).join('');
-
-      const activeVendorItemsHtml = activeVendor ? (p.acceptance.vendorMap[activeVendor.id] || []).map(item => `
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center p-3 rounded-xl border border-slate-200 bg-slate-50/50">
-          <div class="md:col-span-3">
-            <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
-              <button onclick="updateAcceptItem('vendor', '${activeVendor.id}', '${item.id}', 'status', 'incomplete')" class="px-2.5 py-1 text-xs font-semibold transition ${item.status !== 'complete' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
-              <button onclick="updateAcceptItem('vendor', '${activeVendor.id}', '${item.id}', 'status', 'complete')" class="px-2.5 py-1 text-xs font-semibold transition ${item.status === 'complete' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
-            </div>
-          </div>
-          <div class="md:col-span-5">
-            <input type="text" value="${escapeAttr(item.label)}" onchange="updateAcceptItem('vendor', '${activeVendor.id}', '${item.id}', 'label', this.value)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-medium" />
-          </div>
-          <div class="md:col-span-3">
-            <input type="date" value="${escapeAttr(item.expectedDate)}" onchange="updateAcceptItem('vendor', '${activeVendor.id}', '${item.id}', 'expectedDate', this.value)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs" />
-          </div>
-          <div class="md:col-span-1 text-right">
-            <button onclick="removeAcceptItem('vendor', '${activeVendor.id}', '${item.id}')" class="text-xs text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg">刪除</button>
-          </div>
-        </div>
-      `).join('') : '<p class="text-sm text-slate-400 py-3">請先至「簽約回報」新增專案廠商，此處會自動同步產生驗收小分頁。</p>';
-
-      return `
-        <div class="space-y-6">
-          <div>
-            <h3 class="text-lg font-bold text-slate-800">驗收</h3>
-            <p class="text-xs text-slate-500">分為「業主驗收」與「專案廠商驗收」（自動同步簽約回報中的廠商小分頁），各檢查點皆可自由新增或刪除。</p>
-          </div>
-
-          <div class="space-y-3 border border-slate-200 rounded-2xl p-4 bg-white">
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <h4 class="text-sm font-bold text-slate-800">業主驗收</h4>
-              <button onclick="addAcceptItem('owner', null)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium">＋ 新增業主驗收節點</button>
-            </div>
-            <div class="space-y-2">${ownerItemsHtml}</div>
-          </div>
-
-          <div class="space-y-3 border border-slate-200 rounded-2xl p-4 bg-white">
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <h4 class="text-sm font-bold text-slate-800">專案廠商驗收（依簽約廠商分頁）</h4>
-              ${activeVendor ? `<button onclick="addAcceptItem('vendor', '${activeVendor.id}')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium">＋ 新增「${escapeHtml(activeVendor.vendorName)}」節點</button>` : ''}
-            </div>
-            <div class="flex items-center gap-2 flex-wrap">${vendorTabsHtml}</div>
-            <div class="space-y-2">${activeVendorItemsHtml}</div>
-          </div>
-        </div>
-      `;
-    }
-
-    // 5. 開立發票
-    function renderInvoiceHtml(p) {
-      const inv = p.invoice;
-      return `
-        <div class="space-y-5">
-          <div>
-            <h3 class="text-lg font-bold text-slate-800">開立發票</h3>
-            <p class="text-xs text-slate-500">填寫開票日期並勾選完成狀態</p>
-          </div>
-          <div class="max-w-xs">
-            <label class="block text-xs font-semibold text-slate-600 mb-1">開票日期</label>
-            <input type="date" value="${escapeAttr(inv.date)}" onchange="updateInvoice('date', this.value)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
-          </div>
-          <div class="flex items-center gap-3 pt-1">
-            <label class="inline-flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" ${inv.done ? 'checked' : ''} onchange="updateInvoice('done', this.checked)" class="w-4 h-4 rounded text-emerald-600" />
-              <span class="text-sm font-semibold text-slate-800">已完成開立發票</span>
-            </label>
-          </div>
-        </div>
-      `;
-    }
-
-    // 6. 預收轉營收
-    function renderPrepaidHtml(p) {
-      const pc = p.prepaidConvert;
-      return `
-        <div class="space-y-5">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <div>
-              <h3 class="text-lg font-bold text-slate-800">預收轉營收</h3>
-              <p class="text-xs text-slate-500">填寫轉營收日期並切換完成狀態</p>
-            </div>
-            <div class="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
-              <button onclick="updatePrepaid('status', 'incomplete')" class="px-3.5 py-1.5 text-xs font-semibold transition ${pc.status !== 'complete' ? 'bg-amber-500 text-white' : 'text-slate-600 hover:bg-slate-100'}">未完成</button>
-              <button onclick="updatePrepaid('status', 'complete')" class="px-3.5 py-1.5 text-xs font-semibold transition ${pc.status === 'complete' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">已完成</button>
-            </div>
-          </div>
-          <div class="max-w-xs">
-            <label class="block text-xs font-semibold text-slate-600 mb-1">轉營收日期</label>
-            <input type="date" value="${escapeAttr(pc.convertDate)}" onchange="updatePrepaid('convertDate', this.value)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white" />
-          </div>
-        </div>
-      `;
-    }
-
-    // --- 資料操作 ---
-    function updateOwner(field, value) {
-      const p = getCurrentProject(); if (!p) return;
-      p.signing.owner[field] = value;
-      if (field === 'status') p.signing.owner.locked = (value === 'complete');
-      saveState(); renderAll();
-    }
-    function toggleOwnerLock(checked) {
-      const p = getCurrentProject(); if (!p) return;
-      p.signing.owner.locked = checked;
-      p.signing.owner.status = checked ? 'complete' : 'incomplete';
-      saveState(); renderAll();
-    }
-    function addVendor() {
-      const p = getCurrentProject(); if (!p) return;
-      const newV = { id: uid(), vendorName: '新廠商', rawName: '新廠商', status: 'incomplete', locked: false, expectedDate: '', reason: '' };
-      p.signing.vendors.push(newV);
-      ensureVendorAcceptanceMap(p);
-      state.activeSigningVendorId = newV.id;
-      state.activeAcceptVendorId = newV.id;
-      saveState(); renderAll();
-    }
-    function removeVendor(vid) {
-      const p = getCurrentProject(); if (!p) return;
-      p.signing.vendors = p.signing.vendors.filter(v => v.id !== vid);
-      ensureVendorAcceptanceMap(p);
-      ensureValidSelection();
-      saveState(); renderAll();
-    }
-    function updateVendor(vid, field, value) {
-      const p = getCurrentProject(); if (!p) return;
-      const v = p.signing.vendors.find(x => x.id === vid); if (!v) return;
-      v[field] = value;
-      if (field === 'status') v.locked = (value === 'complete');
-      saveState(); renderAll();
-    }
-    function toggleVendorLock(vid, checked) {
-      const p = getCurrentProject(); if (!p) return;
-      const v = p.signing.vendors.find(x => x.id === vid); if (!v) return;
-      v.locked = checked;
-      v.status = checked ? 'complete' : 'incomplete';
-      saveState(); renderAll();
-    }
-
-    function setNetStatus(id, status) {
-      const p = getCurrentProject(); if (!p) return;
-      const item = p.netReview.items.find(x => x.id === id); if (!item) return;
-      item.status = status;
-      saveState(); renderAll();
-    }
-    function updateNetNote(id, val) {
-      const p = getCurrentProject(); if (!p) return;
-      const item = p.netReview.items.find(x => x.id === id); if (!item) return;
-      item.note = val;
-      saveState();
-    }
-
-    function updateCaseType(type) {
-      const p = getCurrentProject(); if (!p) return;
-      if (p.progress.caseType === type) return;
-      p.progress.caseType = type;
-      p.progress.caseItems = defaultCaseTypeItems(type);
-      saveState(); renderAll();
-      showToast('已切換為「' + type + '」');
-    }
-    function toggleCaseItem(id, checked) {
-      const p = getCurrentProject(); if (!p) return;
-      const item = (p.progress.caseItems || []).find(x => x.id === id); if (!item) return;
-      item.done = checked;
-      saveState(); renderAll();
-    }
-    function updateCaseItemNote(id, val) {
-      const p = getCurrentProject(); if (!p) return;
-      const item = (p.progress.caseItems || []).find(x => x.id === id); if (!item) return;
-      item.note = val;
-      saveState();
-    }
-
-    function updateDeadline(val) {
-      const p = getCurrentProject(); if (!p) return;
-      p.progress.contractDeadline = val;
-      saveState(); renderAll();
-    }
-    function addTask(presetName = '新工進項目') {
-      const p = getCurrentProject(); if (!p) return;
-      const today = new Date().toISOString().slice(0, 10);
-      p.progress.tasks.push({ id: uid(), name: presetName, start: today, end: today, percent: 0 });
-      saveState(); renderAll();
-      if (presetName !== '新工進項目') showToast('已新增工進：' + presetName);
-    }
-    function removeTask(tid) {
-      const p = getCurrentProject(); if (!p) return;
-      p.progress.tasks = p.progress.tasks.filter(t => t.id !== tid);
-      saveState(); renderAll();
-    }
-    function updateTask(tid, field, val) {
-      const p = getCurrentProject(); if (!p) return;
-      const t = p.progress.tasks.find(x => x.id === tid); if (!t) return;
-      t[field] = val;
-      saveState();
-      if (field !== 'percent') renderTimeline();
-    }
-
-    function addAcceptItem(scope, vendorId) {
-      const p = getCurrentProject(); if (!p) return;
-      ensureVendorAcceptanceMap(p);
-      const newItem = { id: uid(), label: '新檢查點', status: 'incomplete', expectedDate: '' };
-      if (scope === 'owner') p.acceptance.owner.push(newItem);
-      else if (vendorId && p.acceptance.vendorMap[vendorId]) p.acceptance.vendorMap[vendorId].push(newItem);
-      saveState(); renderAll();
-    }
-    function removeAcceptItem(scope, vendorId, itemId) {
-      const p = getCurrentProject(); if (!p) return;
-      ensureVendorAcceptanceMap(p);
-      if (scope === 'owner') p.acceptance.owner = p.acceptance.owner.filter(x => x.id !== itemId);
-      else if (vendorId && p.acceptance.vendorMap[vendorId]) {
-        p.acceptance.vendorMap[vendorId] = p.acceptance.vendorMap[vendorId].filter(x => x.id !== itemId);
-      }
-      saveState(); renderAll();
-    }
-    function updateAcceptItem(scope, vendorId, itemId, field, value) {
-      const p = getCurrentProject(); if (!p) return;
-      ensureVendorAcceptanceMap(p);
-      const arr = scope === 'owner' ? p.acceptance.owner : (p.acceptance.vendorMap[vendorId] || []);
-      const item = arr.find(x => x.id === itemId); if (!item) return;
-      item[field] = value;
-      saveState(); renderAll();
-    }
-
-    function updateInvoice(field, val) {
-      const p = getCurrentProject(); if (!p) return;
-      p.invoice[field] = val;
-      saveState(); renderAll();
-    }
-    function updatePrepaid(field, val) {
-      const p = getCurrentProject(); if (!p) return;
-      p.prepaidConvert[field] = val;
-      saveState(); renderAll();
-    }
-
-    // --- 甘特圖 ---
-    function openGanttModal() {
-      const p = getCurrentProject(); if (!p) return;
-      document.getElementById('ganttSubtitle').textContent = `${p.dept}｜${p.name}` + (p.progress.contractDeadline ? `（業主履約期限：${p.progress.contractDeadline}）` : '');
-      const tasks = (p.progress.tasks || []).filter(t => t.start && t.end);
-      const body = document.getElementById('ganttBody');
-
-      if (tasks.length === 0) {
-        body.innerHTML = `<p class="text-sm text-slate-500 text-center py-8">請先填寫至少一筆工進的「開始日期」與「預計完成日期」。</p>`;
-      } else {
-        const times = tasks.flatMap(t => [new Date(t.start).getTime(), new Date(t.end).getTime()]);
-        if (p.progress.contractDeadline) times.push(new Date(p.progress.contractDeadline).getTime());
-        const minT = Math.min(...times);
-        const maxT = Math.max(...times);
-        const span = Math.max(maxT - minT, 86400000);
-
-        const deadlineHtml = p.progress.contractDeadline
-          ? `<div class="text-xs text-rose-600 font-semibold mb-2">▲ 紅虛線為業主履約期限（${p.progress.contractDeadline}）</div>`
-          : '';
-
-        const rows = tasks.map(t => {
-          const s = new Date(t.start).getTime();
-          const e = Math.max(new Date(t.end).getTime(), s);
-          const leftPct = ((s - minT) / span) * 100;
-          const widthPct = Math.max(((e - s) / span) * 100, 3);
-          const deadlineLine = p.progress.contractDeadline ? (() => {
-            const dPos = ((new Date(p.progress.contractDeadline).getTime() - minT) / span) * 100;
-            return `<div class="absolute top-0 bottom-0 border-l-2 border-dashed border-rose-500 z-10" style="left:${dPos}%"></div>`;
-          })() : '';
-          return `
-            <div class="grid grid-cols-12 gap-3 items-center">
-              <div class="col-span-4 text-sm font-medium text-slate-700 truncate" title="${escapeAttr(t.name)}">${escapeHtml(t.name)}</div>
-              <div class="col-span-8">
-                <div class="relative h-7 bg-slate-100 rounded-lg overflow-hidden">
-                  ${deadlineLine}
-                  <div class="absolute top-1 bottom-1 bg-sky-200 rounded-md overflow-hidden" style="left:${leftPct}%; width:${widthPct}%;">
-                    <div class="h-full bg-sky-600" style="width:${t.percent || 0}%"></div>
-                  </div>
-                </div>
-                <div class="flex justify-between text-[10px] text-slate-400 mt-0.5">
-                  <span>${t.start} ～ ${t.end}</span>
-                  <span class="font-semibold text-slate-600">完成 ${t.percent || 0}%</span>
-                </div>
-              </div>
-            </div>
-          `;
-        }).join('');
-
-        body.innerHTML = deadlineHtml + `<div class="space-y-4">${rows}</div>`;
-      }
-
-      const modal = document.getElementById('ganttModal');
-      modal.classList.remove('hidden'); modal.classList.add('flex');
-    }
-    function closeGanttModal() {
-      const modal = document.getElementById('ganttModal');
-      modal.classList.add('hidden'); modal.classList.remove('flex');
-    }
-
-    // --- Modal 控制 ---
-    function openAddModal() {
-      document.getElementById('newDept').value = state.currentDept;
-      document.getElementById('newGroup').value = '';
-      document.getElementById('newAM').value = '';
-      document.getElementById('newPM').value = '';
-      document.getElementById('newName').value = '';
-      document.getElementById('newVendors').value = '';
-      const m = document.getElementById('addModal');
-      m.classList.remove('hidden'); m.classList.add('flex');
-      setTimeout(() => document.getElementById('newName').focus(), 50);
-    }
-    function closeAddModal() {
-      const m = document.getElementById('addModal');
-      m.classList.add('hidden'); m.classList.remove('flex');
-    }
-    async function submitNewProject() {
-      const dept = document.getElementById('newDept').value;
-      const group = document.getElementById('newGroup').value.trim();
-      const am = document.getElementById('newAM').value.trim();
-      const pm = document.getElementById('newPM').value.trim();
-      const name = document.getElementById('newName').value.trim();
-      const vendorsRaw = document.getElementById('newVendors').value.trim();
-      const vendorNames = vendorsRaw ? vendorsRaw.split(/[,，、;；]+/).map(s => s.trim()).filter(Boolean) : [];
-      if (!name) { showToast('請輸入專標案名稱'); return; }
-      const p = createProject(dept, group, am, pm, name, vendorNames);
-      state.currentDept = p.dept;
-      state.filterGroup = '';
-      state.filterAM = '';
-      state.filterPM = '';
-      state.currentProjectId = p.id;
-      state.currentStageKey = 'signing';
-      closeAddModal();
-      if (!db || !currentUser) {
-        state.projects.push(p);
-        saveLocal();
-        ensureValidSelection();
-        renderAll();
-      } else {
-        await saveProjectToCloud(p);
-      }
-      showToast('已建立專標案：' + name);
-    }
-
-    function openDeleteModal() {
-      const p = getCurrentProject(); if (!p) return;
-      document.getElementById('deleteModalText').textContent = `確定要刪除「${p.name}」嗎？此動作無法復原。`;
-      const m = document.getElementById('deleteModal');
-      m.classList.remove('hidden'); m.classList.add('flex');
-    }
-    function closeDeleteModal() {
-      const m = document.getElementById('deleteModal');
-      m.classList.add('hidden'); m.classList.remove('flex');
-    }
-    async function confirmDeleteProject() {
-      const p = getCurrentProject(); if (!p) return;
-      closeDeleteModal();
-      if (!db || !currentUser) {
-        state.projects = state.projects.filter(x => x.id !== p.id);
-        saveLocal();
-        ensureValidSelection();
-        renderAll();
-      } else {
-        await deleteProjectFromCloud(p.id);
-      }
-      showToast('已刪除專標案');
-    }
-
-    function openImportModal() {
-      document.getElementById('excelFileInput').value = '';
-      const m = document.getElementById('importModal');
-      m.classList.remove('hidden'); m.classList.add('flex');
-    }
-    function closeImportModal() {
-      const m = document.getElementById('importModal');
-      m.classList.add('hidden'); m.classList.remove('flex');
-    }
-    function confirmExcelImport() {
-      const fileInput = document.getElementById('excelFileInput');
-      const file = fileInput.files?.[0];
-      if (!file) { showToast('請先選擇 Excel 檔案'); return; }
-      const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'append';
-
-      const reader = new FileReader();
-      reader.onload = async function(evt) {
-        try {
-          const data = new Uint8Array(evt.target.result);
-          const workbook = XLSX.read(data, { type: 'array' });
-          const sheet = workbook.Sheets[workbook.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-          const imported = [];
-          rows.forEach((row, idx) => {
-            if (!row || row.length < 5) return;
-            const colA = String(row[0] || '').trim();
-            const colB = String(row[1] || '').trim();
-            const colC = String(row[2] || '').trim();
-            const colD = String(row[3] || '').trim();
-            const colE = String(row[4] || '').trim();
-            const vendorCols = row.slice(5, 13).map(cell => String(cell || '').trim()).filter(Boolean);
-            if (!colE) return;
-            if (idx === 0 && (colA.includes('企客') || colE.includes('名稱'))) return;
-            if (colA === '高一企' || colA === '高二企') {
-              imported.push(createProject(colA, colB, colC, colD, colE, vendorCols));
-            }
+    function startProjectsListener() {
+      if (unsubscribeProjects) unsubscribeProjects();
+      let isFirstSnapshot = true;
+      unsubscribeProjects = onSnapshot(
+        projectsCollectionRef(),
+        async (snapshot) => {
+          const list = [];
+          snapshot.forEach(docSnap => {
+            const data = docSnap.data();
+            if (data && data.id) list.push(data);
           });
-          if (imported.length === 0) {
-            showToast('找不到符合格式之資料（A:企客科 B:市場股別 C:AM D:PM E:專標案名稱 F~M:專案廠商）');
+
+          if (isFirstSnapshot && list.length === 0) {
+            isFirstSnapshot = false;
+            const initial = seedData();
+            await batchAddProjectsToCloud(initial);
             return;
           }
-          state.filterGroup = '';
-          state.filterAM = '';
-          state.filterPM = '';
-          closeImportModal();
-          if (mode === 'overwrite') {
-            if (!db || !currentUser) {
-              state.projects = imported;
-              saveLocal();
-              ensureValidSelection();
-              renderAll();
-            } else {
-              await replaceAllProjectsInCloud(imported);
-            }
-            showToast(`已覆蓋並重建 ${imported.length} 筆專標案！`);
-          } else {
-            if (!db || !currentUser) {
-              state.projects.push(...imported);
-              saveLocal();
-              ensureValidSelection();
-              renderAll();
-            } else {
-              await batchAddProjectsToCloud(imported);
-            }
-            showToast(`已新增 ${imported.length} 筆案源！`);
-          }
-        } catch (err) {
-          showToast('讀取 Excel 檔案失敗：' + err.message);
+          isFirstSnapshot = false;
+
+          list.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-Hant'));
+          list.forEach(ensureVendorAcceptanceMap);
+          state.projects = list;
+          ensureValidSelection();
+          renderAll();
+          updateSyncBadge('online', currentUser?.email ? currentUser.email.split('@')[0] + '｜已同步' : '雲端即時同步');
+        },
+        (err) => {
+          updateSyncBadge('local', '連線中斷');
+          showToast('雲端同步錯誤：' + err.message);
         }
-      };
-      reader.readAsArrayBuffer(file);
+      );
     }
 
-    function openClearAllModal() {
-      document.getElementById('adminPwdInput').value = '';
-      document.getElementById('clearPwdError').classList.add('hidden');
-      const m = document.getElementById('clearAllModal');
-      m.classList.remove('hidden'); m.classList.add('flex');
-      setTimeout(() => document.getElementById('adminPwdInput').focus(), 50);
+    // --- 公司網域登入／註冊／忘記密碼 ---
+    function showAuthModal() {
+      const m = document.getElementById('authModal');
+      if (!m) return;
+      m.classList.remove('hidden');
+      m.classList.add('flex');
     }
-    function closeClearAllModal() {
-      const m = document.getElementById('clearAllModal');
-      m.classList.add('hidden'); m.classList.remove('flex');
+    function hideAuthModal() {
+      const m = document.getElementById('authModal');
+      if (!m) return;
+      m.classList.add('hidden');
+      m.classList.remove('flex');
     }
-    async function confirmClearAll() {
-      const pwd = document.getElementById('adminPwdInput').value.trim();
-      const errEl = document.getElementById('clearPwdError');
-      if (pwd !== ADMIN_PASSWORD) {
-        errEl.textContent = '管理員密碼錯誤，請重新輸入！';
-        errEl.classList.remove('hidden');
+    function showAuthError(msg) {
+      const el = document.getElementById('authErrorMsg');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+    function clearAuthError() {
+      const el = document.getElementById('authErrorMsg');
+      if (el) el.classList.add('hidden');
+    }
+    function switchAuthMode(mode) {
+      authMode = mode;
+      clearAuthError();
+      const loginTab = document.getElementById('authTabLogin');
+      const regTab = document.getElementById('authTabRegister');
+      const submitBtn = document.getElementById('authSubmitBtn');
+      if (mode === 'login') {
+        loginTab.className = 'flex-1 py-2 rounded-lg text-sm font-semibold transition bg-white text-slate-900 shadow-sm';
+        regTab.className = 'flex-1 py-2 rounded-lg text-sm font-semibold transition text-slate-600';
+        submitBtn.textContent = '登入系統';
+      } else {
+        regTab.className = 'flex-1 py-2 rounded-lg text-sm font-semibold transition bg-white text-slate-900 shadow-sm';
+        loginTab.className = 'flex-1 py-2 rounded-lg text-sm font-semibold transition text-slate-600';
+        submitBtn.textContent = '建立帳號並登入';
+      }
+    }
+    async function submitAuthForm() {
+      clearAuthError();
+      if (!auth) { showAuthError('尚未設定雲端 Firebase 金鑰'); return; }
+      const email = document.getElementById('authEmail').value.trim().toLowerCase();
+      const password = document.getElementById('authPassword').value;
+
+      if (!email || !password) {
+        showAuthError('請輸入公司信箱與密碼');
         return;
       }
-      state.filterGroup = '';
-      state.filterAM = '';
-      state.filterPM = '';
-      state.currentProjectId = null;
-      closeClearAllModal();
-      if (!db || !currentUser) {
-        state.projects = [];
-        saveLocal();
-        renderAll();
-      } else {
-        await replaceAllProjectsInCloud([]);
+      if (!email.endsWith(ALLOWED_DOMAIN.toLowerCase())) {
+        showAuthError(`僅限使用 ${ALLOWED_DOMAIN} 公司信箱！`);
+        return;
       }
-      showToast('已清除所有專標案資料');
-    }
+      if (password.length < 6) {
+        showAuthError('密碼長度至少需要 6 碼');
+        return;
+      }
 
-    function downloadTemplate() {
       try {
-        if (typeof XLSX === 'undefined') {
-          showToast('Excel 套件尚未載入完成，請稍後再試');
-          return;
+        if (authMode === 'register') {
+          await createUserWithEmailAndPassword(auth, email, password);
+          showToast('註冊成功，已自動登入！');
+        } else {
+          await signInWithEmailAndPassword(auth, email, password);
+          showToast('登入成功！');
         }
-        const wsData = [
-          ['企客科', '市場股別', 'AM', 'PM', '專標案名稱', '專案廠商1', '專案廠商2'],
-          ['高一企', '公部門股', '王小明', '陳建宏', '115年度範例標案 A（智慧建築系統）', '台達網通(系統整合)', '港都光電_工程'],
-          ['高二企', '能源與光電股', '吳宗憲', '黃淑芬', '115年度範例標案 B（太陽光電建置）', '太陽能工程有限公司', '']
-        ];
-        const ws = XLSX.utils.aoa_to_sheet(wsData);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, '專標案清單');
-        XLSX.writeFile(wb, '專標案匯入範本_含廠商.xlsx');
-        showToast('已下載含專案廠商欄位的 Excel 匯入範本');
       } catch (err) {
-        showToast('下載範本失敗：' + err.message);
+        const code = err.code || '';
+        if (code === 'auth/email-already-in-use') showAuthError('此信箱已被註冊，請直接切換至「登入」');
+        else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') showAuthError('信箱或密碼錯誤，請重新確認');
+        else if (code === 'auth/operation-not-allowed') showAuthError('請先至 Firebase 後台啟用「Email/Password」登入方式');
+        else showAuthError('驗證失敗：' + err.message);
       }
     }
-
+    async function sendResetPassword() {
+      clearAuthError();
+      if (!auth) return;
+      const email = document.getElementById('authEmail').value.trim().toLowerCase();
+      if (!email || !email.endsWith(ALLOWED_DOMAIN.toLowerCase())) {
+        showAuthError(`請先輸入有效的 ${ALLOWED_DOMAIN} 公司信箱，再點選忘記密碼`);
+        return;
+      }
+      try {
+        await sendPasswordResetEmail(auth, email);
+        showToast('已寄送密碼重設信至 ' + email);
+      } catch (err) {
+        showAuthError('寄送重設信失敗：' + err.message);
+      }
+    }
+// ... existing code ... -->
     Object.assign(window, {
       switchDept,
+      switchAuthMode,
+      submitAuthForm,
+      sendResetPassword,
       onFilterChange,
-      resetFilters,
-      selectProject,
-      selectStage,
-      selectSigningVendorTab,
-      selectAcceptVendorTab,
-      updateOwner,
-      toggleOwnerLock,
-      addVendor,
-      removeVendor,
-      updateVendor,
-      toggleVendorLock,
-      setNetStatus,
-      updateNetNote,
-      updateCaseType,
-      toggleCaseItem,
-      updateCaseItemNote,
-      updateDeadline,
-      addTask,
-      removeTask,
-      updateTask,
-      addAcceptItem,
-      removeAcceptItem,
-      updateAcceptItem,
-      updateInvoice,
-      updatePrepaid,
-      openGanttModal,
-      closeGanttModal,
-      openAddModal,
-      closeAddModal,
-      submitNewProject,
-      openDeleteModal,
-      closeDeleteModal,
-      confirmDeleteProject,
-      openImportModal,
-      closeImportModal,
-      confirmExcelImport,
-      openClearAllModal,
-      closeClearAllModal,
-      confirmClearAll,
-      downloadTemplate
-    });
-
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', initCloudAndLoad);
-    } else {
-      initCloudAndLoad();
-    }
-  </script>
-</body>
-</html>
+// ... existing code ... -->
